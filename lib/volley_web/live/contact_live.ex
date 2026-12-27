@@ -188,10 +188,10 @@ defmodule VolleyWeb.ContactLive do
       <div class="split">
         <aside class="lists">
           <h2>Lists</h2>
-          <button class={["list-item", @list_id == nil && "on"]} phx-click="pick-list" phx-value-id="">
+          <button class={["list-item", @list_id == nil && "on"]} phx-click="pick-list" phx-value-id="" aria-pressed={to_string(@list_id == nil)}>
             <span>All contacts</span><b>{num(@counts.all)}</b>
           </button>
-          <button :for={l <- @lists} class={["list-item", @list_id == l.id && "on"]} phx-click="pick-list" phx-value-id={l.id} title={l.description}>
+          <button :for={l <- @lists} class={["list-item", @list_id == l.id && "on"]} phx-click="pick-list" phx-value-id={l.id} title={l.description} aria-pressed={to_string(@list_id == l.id)}>
             <span>{l.name}</span><b>{num(l.total)}</b>
           </button>
           <button class="list-new" phx-click="open" phx-value-modal="list"><.icon name="plus" />New list</button>
@@ -203,8 +203,8 @@ defmodule VolleyWeb.ContactLive do
               <.icon name="search" />
               <input type="search" name="q" value={@q} placeholder="Search name, company or number" phx-debounce="200" aria-label="Search contacts" />
             </form>
-            <div class="seg small" role="tablist">
-              <button :for={{k, label} <- [{"all", "All"}, {"subscribed", "Subscribed"}, {"opted_out", "Opted out"}]} type="button" class={@status == k && "on"} phx-click="status" phx-value-s={k}>{label}</button>
+            <div class="seg small" role="group" aria-label="Filter by status">
+              <button :for={{k, label} <- [{"all", "All"}, {"subscribed", "Subscribed"}, {"opted_out", "Opted out"}]} type="button" class={@status == k && "on"} phx-click="status" phx-value-s={k} aria-pressed={to_string(@status == k)}>{label}</button>
             </div>
             <div class="toolbar-end" :if={@current}>
               <.link navigate={~p"/campaigns/new?list=#{@current.id}"} class="btn small"><.icon name="campaigns" />Send to this list</.link>

@@ -38,7 +38,7 @@ defmodule VolleyWeb.CampaignLive.Index do
       </header>
 
       <nav class="tabs" aria-label="Filter campaigns">
-        <.link :for={{key, label} <- @tabs} patch={if key == "all", do: ~p"/campaigns", else: ~p"/campaigns?status=#{key}"} class={@tab == key && "on"}>{label}<b>{@counts[key]}</b></.link>
+        <.link :for={{key, label} <- @tabs} patch={if key == "all", do: ~p"/campaigns", else: ~p"/campaigns?status=#{key}"} class={@tab == key && "on"} aria-current={@tab == key && "true"}>{label}<b>{@counts[key]}</b></.link>
       </nav>
 
       <section class="card">

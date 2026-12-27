@@ -22,13 +22,13 @@ defmodule VolleyWeb.Layouts do
         </a>
         <div class="workspace" title="Workspace">{@workspace}</div>
         <nav aria-label="Main">
-          <.link navigate={~p"/"} class={@active == :overview && "on"}><.icon name="overview" /><span>Overview</span></.link>
-          <.link navigate={~p"/campaigns"} class={@active == :campaigns && "on"}><.icon name="campaigns" /><span>Campaigns</span></.link>
-          <.link navigate={~p"/contacts"} class={@active == :contacts && "on"}><.icon name="contacts" /><span>Contacts</span></.link>
-          <.link navigate={~p"/inbox"} class={@active == :inbox && "on"}>
+          <.link navigate={~p"/"} class={@active == :overview && "on"} aria-current={@active == :overview && "page"}><.icon name="overview" /><span>Overview</span></.link>
+          <.link navigate={~p"/campaigns"} class={@active == :campaigns && "on"} aria-current={@active == :campaigns && "page"}><.icon name="campaigns" /><span>Campaigns</span></.link>
+          <.link navigate={~p"/contacts"} class={@active == :contacts && "on"} aria-current={@active == :contacts && "page"}><.icon name="contacts" /><span>Contacts</span></.link>
+          <.link navigate={~p"/inbox"} class={@active == :inbox && "on"} aria-current={@active == :inbox && "page"}>
             <.icon name="inbox" /><span>Inbox</span><b :if={@unread > 0} class="badge">{@unread}</b>
           </.link>
-          <.link navigate={~p"/settings"} class={@active == :settings && "on"}><.icon name="settings" /><span>Settings</span></.link>
+          <.link navigate={~p"/settings"} class={@active == :settings && "on"} aria-current={@active == :settings && "page"}><.icon name="settings" /><span>Settings</span></.link>
         </nav>
         <div class="side-foot">
           <.link navigate={~p"/settings"} class={["carrier", @simulated && "sim"]} title={if @simulated, do: "No carrier is connected. Messages are simulated and reach nobody.", else: "Messages are sent through #{@carrier}."}>

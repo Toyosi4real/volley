@@ -34,17 +34,23 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "Spring sale"
     assert html =~ "Is this still on?"
 
-    {:ok, _, html} = live(conn, "/campaigns")
+    {:ok, view, html} = live(conn, "/campaigns")
     assert html =~ "Spring sale"
     assert html =~ "Completed"
+    # The current page and the chosen filter are marked for screen readers, not only by colour.
+    assert view |> element(~s(nav[aria-label="Main"] a[aria-current="page"])) |> render() =~ "Campaigns"
+    assert view |> element(~s(nav.tabs a[aria-current="true"])) |> render() =~ "All"
 
     {:ok, _, html} = live(conn, "/campaigns/#{c.id}")
     assert html =~ "Hi {{first_name|there}}"
     assert html =~ "Person1"
 
-    {:ok, _, html} = live(conn, "/contacts")
+    {:ok, view, html} = live(conn, "/contacts")
     assert html =~ "Spring list"
     assert html =~ "(415) 555-0101"
+    assert view |> element(~s(.seg button[aria-pressed="true"])) |> render() =~ "All"
+    view |> element(~s(.seg button), "Opted out") |> render_click()
+    assert view |> element(~s(.seg button[aria-pressed="true"])) |> render() =~ "Opted out"
 
     {:ok, _, html} = live(conn, "/inbox/#{first.id}")
     assert html =~ "Is this still on?"

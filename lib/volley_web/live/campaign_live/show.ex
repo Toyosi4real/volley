@@ -208,7 +208,7 @@ defmodule VolleyWeb.CampaignLive.Show do
           <div><h2>Recipients</h2><p>Most recently updated first</p></div>
         </header>
         <nav class="tabs inset" aria-label="Filter recipients">
-          <button :for={{key, label} <- @filters} type="button" phx-click="filter" phx-value-f={key} class={@filter == key && "on"}>{label}<b>{num(filter_count(@s, key))}</b></button>
+          <button :for={{key, label} <- @filters} type="button" phx-click="filter" phx-value-f={key} class={@filter == key && "on"} aria-pressed={to_string(@filter == key)}>{label}<b>{num(filter_count(@s, key))}</b></button>
         </nav>
         <table class="table" :if={@people != []}>
           <thead><tr><th>Contact</th><th>Status</th><th class="wide-col">Message</th><th>Updated</th></tr></thead>
