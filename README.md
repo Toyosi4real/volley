@@ -89,8 +89,28 @@ signature.
 | Variable | What it does |
 | --- | --- |
 | `VOLLEY_USER`, `VOLLEY_PASSWORD` | Puts the whole console behind a browser password prompt |
-| `VOLLEY_DB` | Path of the SQLite database file |
+| `VOLLEY_DB` | Path of the SQLite database file (development; in production use `DATABASE_PATH`) |
 | `PORT` | Port to listen on (4000) |
+
+### Running it for real
+
+The commands above run the development build. A production build needs a few more settings, and stops
+with a message naming the one that is missing:
+
+```bash
+MIX_ENV=prod mix assets.deploy
+MIX_ENV=prod DATABASE_PATH=/var/lib/volley/volley.db SECRET_KEY_BASE=… PHX_HOST=sms.example.com mix phx.server
+```
+
+| Variable | What it does |
+| --- | --- |
+| `DATABASE_PATH` | Where the SQLite file lives. Required. The tables are created on first start |
+| `SECRET_KEY_BASE` | Signs the session cookie and the live connection. Required. `mix phx.gen.secret` prints one; generate it once and keep it |
+| `PHX_HOST` | The domain people open Volley on. The live pages only connect when it matches the address in the browser |
+
+In production Volley redirects plain HTTP to HTTPS, except on `localhost`, so put it behind a proxy that
+terminates TLS and sets `X-Forwarded-Proto`. Set `VOLLEY_USER` and `VOLLEY_PASSWORD` too: without them
+the console is open to anyone who can reach it.
 
 ## How it is built
 
