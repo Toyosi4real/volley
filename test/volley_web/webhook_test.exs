@@ -56,6 +56,8 @@ defmodule VolleyWeb.WebhookTest do
     params = %{"MessageStatus" => "delivered"}
     assert signed(conn, path, params, "not-the-token").status == 403
     assert post(conn, path, params).status == 403
+    # Fields Twilio never sends, such as a nested one, are refused rather than crashing the check.
+    assert conn |> put_req_header("x-twilio-signature", "anything") |> post(path, %{"MessageStatus" => %{"x" => "delivered"}}) |> Map.get(:status) == 403
     # Signed for another message, replayed against this one.
     other = Twilio.signature(@public <> "/webhooks/twilio/status?ref=999", params, @token)
     assert conn |> put_req_header("x-twilio-signature", other) |> post(path, params) |> Map.get(:status) == 403

@@ -21,6 +21,7 @@ defmodule Volley.TwilioTest do
     refute Twilio.valid_signature?(@url <> "&x=1", @params, @token, good)
     refute Twilio.valid_signature?(@url, @params, "other", good)
     refute Twilio.valid_signature?(@url, @params, @token, nil)
+    refute Twilio.valid_signature?(@url, Map.put(@params, "Digits", %{"0" => "1234"}), @token, good)
     refute Twilio.valid_signature?(@url, @params, nil, good)
   end
 

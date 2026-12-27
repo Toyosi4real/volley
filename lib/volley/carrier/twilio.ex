@@ -68,7 +68,8 @@ defmodule Volley.Carrier.Twilio do
   end
 
   def valid_signature?(url, params, auth_token, given) when is_binary(given) and is_binary(auth_token) do
-    Plug.Crypto.secure_compare(signature(url, params, auth_token), given)
+    # Twilio sends flat text fields only; anything else cannot be one of its requests.
+    Enum.all?(params, fn {k, v} -> is_binary(k) and is_binary(v) end) and Plug.Crypto.secure_compare(signature(url, params, auth_token), given)
   end
 
   def valid_signature?(_, _, _, _), do: false
