@@ -152,6 +152,9 @@ defmodule Volley.PureTest do
       assert QuietHours.format_minutes(540) == "9am"
       assert QuietHours.format_minutes(1230) == "8:30pm"
       assert QuietHours.format_minutes(0) == "12am"
+      assert QuietHours.format_minutes(720) == "12pm"
+      # the end of the day is not noon
+      assert QuietHours.format_minutes(1440) == "midnight"
     end
   end
 

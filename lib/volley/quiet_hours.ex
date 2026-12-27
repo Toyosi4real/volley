@@ -49,7 +49,10 @@ defmodule Volley.QuietHours do
   def valid_zone?(zone) when is_binary(zone), do: match?({:ok, _}, DateTime.now(zone, Tz.TimeZoneDatabase))
   def valid_zone?(_), do: false
 
-  def format_minutes(min) do
+  @doc "Minutes from midnight as a clock time: 540 is `9am`, 1230 is `8:30pm`. 1440, the end of the day, is `midnight`."
+  def format_minutes(1440), do: "midnight"
+
+  def format_minutes(min) when min in 0..1439 do
     h = div(min, 60)
     m = rem(min, 60)
     suffix = if h < 12, do: "am", else: "pm"
