@@ -141,6 +141,15 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#settings") |> render_submit(%{"s" => Map.put(base, "default_timezone", "Mars/Olympus")})
     assert Settings.get("workspace") != "Acme"
 
+    # A time left empty, or a window that closes before it opens, is explained next to the field.
+    html = view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_start_t" => "", "quiet_end_t" => ""})})
+    assert html =~ "Choose a start time."
+    assert html =~ "Choose an end time."
+    refute html =~ "whole number"
+    html = view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_start_t" => "19:00"})})
+    assert html =~ "The end must be later than the start."
+    assert Settings.get("workspace") != "Acme"
+
     view |> element("#settings") |> render_submit(%{"s" => Map.put(base, "default_timezone", "Europe/Paris")})
     assert Settings.get("workspace") == "Acme"
     assert Settings.get("default_timezone") == "Europe/Paris"
