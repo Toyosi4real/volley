@@ -32,6 +32,11 @@ defmodule Volley.MessagingTest do
     assert %{replied: 1, opted_out: 1} = Campaigns.stats(c.id)
     assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "one more thing")
     refute_receive {:sms, _, _}, 100
+
+    # A second STOP is kept in the thread but gets no second confirmation.
+    {:ok, _} = Messaging.receive_inbound("+14155550101", "STOP")
+    refute_receive {:sms, _, _}, 100
+    assert %{status: "opted_out", opt_out_source: ^source, unread: 2} = Audience.get_contact(contact.id)
   end
 
   test "deleting a campaign removes its report but keeps the replies it drew and the opt-out" do

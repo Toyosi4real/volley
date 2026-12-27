@@ -98,8 +98,8 @@ defmodule Volley.Messaging do
 
       case Keywords.classify(body) do
         :stop ->
-          Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword"))
-          auto_reply(contact, settings["stop_reply"], settings)
+          # Confirmed once: someone already opted out who says STOP again is sent nothing more.
+          if Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword")), do: auto_reply(contact, settings["stop_reply"], settings)
 
         :start ->
           Audience.opt_in(contact)
