@@ -119,16 +119,16 @@ defmodule VolleyWeb.CampaignLive.New do
       [
         raw.encoding == :ucs2 && {:warn, "encoding", "#{Enum.map_join(Enum.take(raw.offenders, 4), " ", &"“#{&1}”")} #{if length(raw.offenders) == 1, do: "is", else: "are"} outside the standard text alphabet, so each part holds 70 characters instead of 160.", if(Segments.simplify(f["body"]) != f["body"], do: {"simplify", "Use plain characters"})},
         String.trim(f["body"]) != "" and not (f["body"] =~ ~r/\bstop\b/i) && {:info, "stop", "Marketing texts should tell people how to opt out.", {"add-stop", "Add “Reply STOP to opt out.”"}},
-        Template.fields_without_fallback(f["body"]) != [] && {:info, "fallback", "#{Enum.map_join(Template.fields_without_fallback(f["body"]), ", ", &"{{#{&1}}}")} has no fallback. For a contact missing it, write {{first_name|there}} to say “there” instead of leaving a gap.", nil},
-        (unknown = Template.fields(f["body"]) -- Template.known_fields()) != [] && {:warn, "unknown", "#{Enum.map_join(unknown, ", ", &"{{#{&1}}}")} is not a field your contacts have, so it will be blank.", nil}
+        (bare = Template.fields_without_fallback(f["body"])) != [] && {:info, "fallback", "#{Enum.map_join(bare, ", ", &"{{#{&1}}}")} #{if length(bare) == 1, do: "has", else: "have"} no fallback. For a contact missing it, write {{first_name|there}} to say “there” instead of leaving a gap.", nil},
+        (unknown = Template.fields(f["body"]) -- Template.known_fields()) != [] && {:warn, "unknown", "#{Enum.map_join(unknown, ", ", &"{{#{&1}}}")} #{if length(unknown) == 1, do: "is not a field your contacts have, so it", else: "are not fields your contacts have, so they"} will be blank.", nil}
       ]
       |> Enum.filter(& &1)
 
     assign(socket, est: est, notes: notes, rate: rate, duration: if(est.counts.subscribed > 0, do: ceil(est.counts.subscribed / rate), else: 0))
   end
 
-  defp took(s) when s < 60, do: "about #{max(s, 1)} seconds"
-  defp took(s) when s < 3600, do: "about #{ceil(s / 60)} minutes"
+  defp took(s) when s < 60, do: "about #{counted(max(s, 1), "second", "seconds")}"
+  defp took(s) when s < 3600, do: "about #{counted(ceil(s / 60), "minute", "minutes")}"
   defp took(s), do: "about #{Float.round(s / 3600, 1)} hours"
 
   def render(assigns) do
@@ -251,7 +251,7 @@ defmodule VolleyWeb.CampaignLive.New do
       <.modal :if={@confirm} id="confirm" title={if @f["when"] == "later", do: "Schedule this campaign?", else: "Send this campaign now?"} on_close={JS.push("cancel-confirm")}>
         <div class="bubble in static">{@est.preview}</div>
         <dl class="cost">
-          <div><dt>To</dt><dd>{num(@est.counts.subscribed)} people on {Enum.find_value(@lists, &(to_string(&1.id) == @f["list_id"] && &1.name))}</dd></div>
+          <div><dt>To</dt><dd>{counted(@est.counts.subscribed, "person", "people")} on {Enum.find_value(@lists, &(to_string(&1.id) == @f["list_id"] && &1.name))}</dd></div>
           <div><dt>Pace</dt><dd>{@rate} a second, {took(@duration)}</dd></div>
           <div><dt>Sending hours</dt><dd>{if @f["quiet_hours"] == "true", do: "#{@qs} to #{@qe}, recipient's time", else: "Off: sends at any hour"}</dd></div>
           <div class="total"><dt>Estimated cost</dt><dd>{money(@est.cost_micros)}</dd></div>
@@ -260,7 +260,7 @@ defmodule VolleyWeb.CampaignLive.New do
         <p :if={not Volley.Carrier.simulated?()} class="hint strong">These are real text messages to real people. Once sent they cannot be recalled.</p>
         <:footer>
           <button type="button" class="btn" phx-click="cancel-confirm">Keep editing</button>
-          <button type="button" class="btn primary" phx-click="confirm" phx-disable-with="Starting…">{if @f["when"] == "later", do: "Schedule", else: "Send to #{num(@est.counts.subscribed)} people"}</button>
+          <button type="button" class="btn primary" phx-click="confirm" phx-disable-with="Starting…">{if @f["when"] == "later", do: "Schedule", else: "Send to #{counted(@est.counts.subscribed, "person", "people")}"}</button>
         </:footer>
       </.modal>
     </Layouts.app>

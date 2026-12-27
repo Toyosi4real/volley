@@ -9,6 +9,9 @@ defmodule VolleyWeb.FormatTest do
     assert Format.num(999) == "999"
     assert Format.num(1480) == "1,480"
     assert Format.num(1_234_567) == "1,234,567"
+    assert Format.counted(1, "person", "people") == "1 person"
+    assert Format.counted(0, "person", "people") == "0 people"
+    assert Format.counted(1480, "person", "people") == "1,480 people"
   end
 
   test "money: fractions of a cent keep four places, everything else is dollars and cents" do

@@ -59,7 +59,7 @@ defmodule VolleyWeb.OverviewLive do
         <div class="tile">
           <span class="tile-label"><i class="dot d-replied"></i>Replied</span>
           <strong>{pct(@o.replied, @o.delivered)}</strong>
-          <span class="tile-sub">{num(@o.replied)} people wrote back</span>
+          <span class="tile-sub">{counted(@o.replied, "person", "people")} wrote back</span>
         </div>
         <div class="tile">
           <span class="tile-label"><i class="dot d-opted"></i>Opted out</span>

@@ -129,7 +129,7 @@ defmodule VolleyWeb.CampaignLive.Show do
         <.icon name="clock" />
         <span><strong>{num(elem(@waiting, 0))} {if elem(@waiting, 0) == 1, do: "person is", else: "people are"} outside their sending hours.</strong> Their messages wait until morning where they are; the first window opens {at(elem(@waiting, 1), @zone)}.</span>
       </div>
-      <div :if={@c.status == "paused"} class="banner wait"><.icon name="pause" /><span><strong>Paused.</strong> {num(@s.queued)} messages are waiting. Nothing more is sent until you resume.</span></div>
+      <div :if={@c.status == "paused"} class="banner wait"><.icon name="pause" /><span><strong>Paused.</strong> {counted(@s.queued, "message is", "messages are")} waiting. Nothing more is sent until you resume.</span></div>
 
       <section class="funnel">
         <div class="stage">
@@ -233,7 +233,7 @@ defmodule VolleyWeb.CampaignLive.Show do
       </section>
 
       <.modal :if={@ask == "cancel"} id="ask" title="Cancel this campaign?" on_close={JS.push("dismiss")}>
-        <p>{num(@s.queued)} queued messages will never be sent. The {num(@s.handed)} already sent cannot be recalled. This cannot be undone.</p>
+        <p>{counted(@s.queued, "queued message", "queued messages")} will never be sent. The {num(@s.handed)} already sent cannot be recalled. This cannot be undone.</p>
         <:footer><button class="btn" phx-click="dismiss">Keep it</button><button class="btn danger solid" phx-click="cancel">Cancel campaign</button></:footer>
       </.modal>
       <.modal :if={@ask == "delete"} id="ask" title="Delete this campaign?" on_close={JS.push("dismiss")}>

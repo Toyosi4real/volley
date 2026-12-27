@@ -88,6 +88,14 @@ defmodule VolleyWeb.PagesTest do
     {list, _} = list_with(1)
     {:ok, view, _} = live(conn, "/campaigns/new")
     render_change(view, "change", %{"c" => %{"name" => "Later", "list_id" => to_string(list.id), "body" => "Hello", "when" => "now", "rate_per_second" => "10"}})
+    # One person at ten a second: nothing on the page says "1 people" or "1 seconds".
+    html = view |> element("#composer") |> render_submit(%{"go" => "send"})
+    assert html =~ "1 person on Test list"
+    assert html =~ "about 1 second"
+    assert html =~ "Send to 1 person"
+    refute html =~ ~r/\b1 (people|seconds)\b/
+    render_click(view, "cancel-confirm")
+
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
     assert [%{campaign: %{status: "draft", name: "Later"}}] = Campaigns.list()
     refute_receive {:sms, _, _}, 100

@@ -378,7 +378,7 @@ defmodule VolleyWeb.ContactLive do
           <button :if={@import.step != :done} class="btn" phx-click="close">Cancel</button>
           <button :if={@import.step == :upload} class="btn primary" form="import-upload" type="submit">Continue</button>
           <button :if={@import.step == :map} class="btn primary" form="import-map" type="submit">Check the rows</button>
-          <button :if={@import.step == :review} class="btn primary" phx-click="import" disabled={@import.plan.new + @import.plan.existing == 0} phx-disable-with="Importing…">Import {num(@import.plan.new + @import.plan.existing)} contacts</button>
+          <button :if={@import.step == :review} class="btn primary" phx-click="import" disabled={@import.plan.new + @import.plan.existing == 0} phx-disable-with="Importing…">Import {counted(@import.plan.new + @import.plan.existing, "contact", "contacts")}</button>
           <button :if={@import.step == :done} class="btn primary" phx-click="close">Done</button>
         </:footer>
       </.modal>

@@ -4,6 +4,9 @@ defmodule VolleyWeb.Format do
   def num(nil), do: "0"
   def num(n) when is_integer(n), do: n |> Integer.to_string() |> String.replace(~r/\B(?=(\d{3})+(?!\d))/, ",")
 
+  @doc "A number with the word for what is counted: `1 person`, `1,480 people`."
+  def counted(n, one, many), do: "#{num(n)} #{if n == 1, do: one, else: many}"
+
   @doc "Millionths of a dollar as dollars: 8300 is $0.0083, 12_450_000 is $12.45."
   def money(micros) when is_integer(micros) do
     cond do
