@@ -22,11 +22,17 @@ defmodule Volley.Phone do
 
   def countries, do: @countries |> Map.keys() |> Enum.sort()
 
+  # Calling codes after which a national number never starts with the trunk
+  # zero, so one written there ("+44 07911…") is dropped, not kept as a digit.
+  @zero_trunk_codes for {_, {code, _, "0"}} <- @countries, uniq: true, do: code
+
   @spec normalize(term, String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def normalize(raw, country \\ "US")
 
   def normalize(raw, country) when is_binary(raw) do
     trimmed = String.trim(raw)
+    # "+44 (0)20 7946 0958": the bracketed zero is only dialled inside the country
+    trimmed = if trimmed =~ ~r/^(\+|00)/, do: String.replace(trimmed, ~r/\(\s*0\s*\)/, ""), else: trimmed
     cleaned = String.replace(trimmed, ~r/[\s\-\.\(\)\x{00A0}]/u, "")
 
     cond do
@@ -41,6 +47,8 @@ defmodule Volley.Phone do
   def normalize(_, _), do: {:error, "empty"}
 
   defp international(digits) do
+    digits = drop_trunk_zero(digits)
+
     cond do
       String.contains?(digits, "+") -> {:error, "contains letters or symbols"}
       String.starts_with?(digits, "0") -> {:error, "country code cannot start with 0"}
@@ -48,6 +56,13 @@ defmodule Volley.Phone do
       String.length(digits) > 15 -> {:error, "too long"}
       String.starts_with?(digits, "1") -> nanp(String.slice(digits, 1..-1//1))
       true -> {:ok, "+" <> digits}
+    end
+  end
+
+  defp drop_trunk_zero(digits) do
+    case Enum.find(@zero_trunk_codes, &String.starts_with?(digits, &1 <> "0")) do
+      nil -> digits
+      code -> code <> String.slice(digits, (String.length(code) + 1)..-1//1)
     end
   end
 

@@ -65,6 +65,14 @@ defmodule Volley.PureTest do
       assert Phone.normalize("0803 123 4567", "NG") == {:ok, "+2348031234567"}
       assert Phone.normalize("+44 7911 123456", "US") == {:ok, "+447911123456"}
       assert {:error, _} = Phone.normalize("07911", "GB")
+
+      # a trunk zero written after the country code is not part of the number
+      for raw <- ["+44 (0)20 7946 0958", "+44 (0) 20 7946 0958", "0044 (0)20 7946 0958", "+44 020 7946 0958"] do
+        assert Phone.normalize(raw, "US") == {:ok, "+442079460958"}, raw
+      end
+
+      # but brackets around an area code that happens to be (0…) are left alone at home
+      assert Phone.normalize("(020) 7946 0958", "GB") == {:ok, "+442079460958"}
       assert {:error, "unknown default country ZZ"} = Phone.normalize("12345678", "ZZ")
     end
 
