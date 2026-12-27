@@ -35,9 +35,12 @@ defmodule Volley.Settings do
     params = Map.take(params, Map.keys(@defaults))
     errors = Enum.reduce(params, %{}, fn {k, v}, acc -> case check(k, v) do :ok -> acc; {:error, m} -> Map.put(acc, k, m) end end)
 
+    # A change to one end of the sending window is checked against the other end as it is stored.
+    stored = if Map.has_key?(params, "quiet_start") or Map.has_key?(params, "quiet_end"), do: all(), else: @defaults
+
     errors =
-      with {s, ""} <- Integer.parse(Map.get(params, "quiet_start", "0")),
-           {e, ""} <- Integer.parse(Map.get(params, "quiet_end", "1440")),
+      with {s, ""} <- Integer.parse(to_string(Map.get(params, "quiet_start", stored["quiet_start"]))),
+           {e, ""} <- Integer.parse(to_string(Map.get(params, "quiet_end", stored["quiet_end"]))),
            true <- s >= e do
         Map.put(errors, "quiet_end", "must be later than the start")
       else
@@ -45,7 +48,7 @@ defmodule Volley.Settings do
       end
 
     if errors == %{} do
-      Enum.each(params, fn {k, v} -> put(k, String.trim(v)) end)
+      Enum.each(params, fn {k, v} -> put(k, String.trim(to_string(v))) end)
       :ok
     else
       {:error, errors}
@@ -56,8 +59,8 @@ defmodule Volley.Settings do
   defp check("default_country", v), do: if(v in Volley.Phone.countries(), do: :ok, else: {:error, "is not supported"})
   defp check(k, v) when k in ["quiet_start", "quiet_end"], do: int(v, 0, 1440)
   defp check("price_micros", v), do: int(v, 0, 1_000_000)
-  defp check("workspace", v), do: if(String.trim(v) == "", do: {:error, "is needed"}, else: :ok)
-  defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"], do: if(String.trim(v) == "", do: {:error, "is needed"}, else: :ok)
+  defp check("workspace", v), do: if(String.trim(to_string(v)) == "", do: {:error, "is needed"}, else: :ok)
+  defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"], do: if(String.trim(to_string(v)) == "", do: {:error, "is needed"}, else: :ok)
   defp check(_, _), do: :ok
 
   defp int(v, lo, hi) do

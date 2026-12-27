@@ -123,10 +123,11 @@ carrier did take it.
 mix test
 ```
 
-80 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours across daylight-saving changes, the
-token bucket, import, opt-out and opt-in, receipts, retries, the rate limit measured against the clock,
-pause, resume and cancel, recovery after a restart, scheduling, the Twilio signature against Twilio's
-published examples, the Twilio adapter against a stand-in server, the webhooks, and every page.
+83 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
+across daylight-saving changes, the token bucket, settings, import, opt-out and opt-in, receipts, retries,
+the rate limit measured against the clock, pause, resume and cancel, recovery after a restart, scheduling,
+the Twilio signature against Twilio's published examples, the Twilio adapter against a stand-in server, the
+webhooks, and every page.
 
 ## Limits
 
