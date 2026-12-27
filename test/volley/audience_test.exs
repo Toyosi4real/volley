@@ -75,6 +75,10 @@ defmodule Volley.AudienceTest do
     assert ids.(%{q: "amara ok"}) == [a.id]
     assert ids.(%{q: "harb"}) == [a.id]
     assert ids.(%{q: "(212) 555"}) == [b.id]
+    assert ids.(%{q: "+1 415-555"}) == [a.id]
+    # digits inside a name search are not looked for in phone numbers
+    assert ids.(%{q: "harbor 44"}) == []
+    assert ids.(%{q: "liam 2"}) == []
     assert ids.(%{q: "100%"}) == []
     assert ids.(%{status: "opted_out"}) == [b.id]
     assert ids.(%{list_id: list.id}) == [a.id]

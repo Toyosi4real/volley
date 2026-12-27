@@ -109,7 +109,9 @@ defmodule Volley.Audience do
 
       term ->
         like = "%" <> String.replace(term, ~r/[%_\\]/, "") <> "%"
-        digits = String.replace(term, ~r/\D/, "")
+        # Numbers are searched only when the whole term could be part of one, so
+        # "Studio 54" does not also match every number with 54 in it.
+        digits = if term =~ ~r/^[\d\s+().\-]+$/, do: String.replace(term, ~r/\D/, ""), else: ""
         phone_like = if digits == "", do: "\u0000", else: "%" <> digits <> "%"
 
         from c in q,
