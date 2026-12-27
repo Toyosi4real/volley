@@ -107,6 +107,12 @@ defmodule Volley.PureTest do
       assert {:ok, [["name", "phone", "note"], ["Okafor, Amara", "4155550123", "said \"hi\""], ["Two\nlines", "2125550144", ""]]} = Csv.parse(data)
     end
 
+    test "old Mac line endings: a carriage return on its own ends a row" do
+      assert {:ok, [["name", "phone"], ["Amara", "4155550123"], ["Two\rlines", "2125550144"]]} = Csv.parse("name,phone\rAmara,4155550123\r\"Two\rlines\",2125550144\r")
+      assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("a;b\r1;2")
+      assert {:error, "a quoted value opened on line 3 is never closed"} = Csv.parse("a,b\r1,2\r\"oops,2\r")
+    end
+
     test "semicolons and tabs are recognised from the header" do
       assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("a;b\n1;2\n")
       assert {:ok, [["a", "b"], ["1,5", "2"]]} = Csv.parse("a\tb\n1,5\t2")

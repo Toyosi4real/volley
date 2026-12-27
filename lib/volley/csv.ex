@@ -2,7 +2,9 @@ defmodule Volley.Csv do
   @moduledoc """
   A small reader for the CSV files people export from spreadsheets and CRMs:
   quoted fields, doubled quotes, line breaks inside quotes, CRLF or LF, a
-  byte-order mark, and comma, semicolon or tab as the separator.
+  byte-order mark, and comma, semicolon or tab as the separator. A lone
+  carriage return also ends a line, as in the "CSV (Macintosh)" format some
+  spreadsheets still offer.
   """
 
   @spec parse(binary) :: {:ok, [[String.t()]]} | {:error, String.t()}
@@ -19,7 +21,7 @@ defmodule Volley.Csv do
 
   @doc "Guesses the separator from the first line."
   def separator(data) do
-    line = data |> String.split(~r/\r?\n/, parts: 2) |> hd()
+    line = data |> String.split(~r/\r\n?|\n/, parts: 2) |> hd()
     Enum.max_by([?,, ?;, ?\t], fn c -> line |> String.to_charlist() |> Enum.count(&(&1 == c)) end)
   end
 
@@ -36,19 +38,20 @@ defmodule Volley.Csv do
 
   defp rows(<<c, rest::binary>>, sep, field, row, acc, line) when c == sep, do: rows(rest, sep, "", [field | row], acc, line)
   defp rows(<<"\r\n", rest::binary>>, sep, field, row, acc, line), do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
-  defp rows(<<?\n, rest::binary>>, sep, field, row, acc, line), do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
+  defp rows(<<c, rest::binary>>, sep, field, row, acc, line) when c in [?\n, ?\r], do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
   defp rows(<<c::utf8, rest::binary>>, sep, field, row, acc, line), do: rows(rest, sep, field <> <<c::utf8>>, row, acc, line)
 
   defp after_quoted(<<c, rest::binary>>, sep, field, row, acc, line) when c == sep, do: rows(rest, sep, "", [field | row], acc, line)
   defp after_quoted(<<"\r\n", rest::binary>>, sep, field, row, acc, line), do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
-  defp after_quoted(<<?\n, rest::binary>>, sep, field, row, acc, line), do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
+  defp after_quoted(<<c, rest::binary>>, sep, field, row, acc, line) when c in [?\n, ?\r], do: rows(rest, sep, "", [], push(acc, [field | row]), line + 1)
   defp after_quoted(<<>>, _sep, field, row, acc, _line), do: {:ok, Enum.reverse(push(acc, [field | row]))}
   # Text after a closing quote: keep it rather than fail the whole file.
   defp after_quoted(rest, sep, field, row, acc, line), do: rows(rest, sep, field, row, acc, line)
 
   defp quoted(<<?", ?", rest::binary>>, field, line), do: quoted(rest, field <> "\"", line)
   defp quoted(<<?", rest::binary>>, field, line), do: {:ok, field, rest, line}
-  defp quoted(<<?\n, rest::binary>>, field, line), do: quoted(rest, field <> "\n", line + 1)
+  defp quoted(<<"\r\n", rest::binary>>, field, line), do: quoted(rest, field <> "\r\n", line + 1)
+  defp quoted(<<c, rest::binary>>, field, line) when c in [?\n, ?\r], do: quoted(rest, field <> <<c>>, line + 1)
   defp quoted(<<c::utf8, rest::binary>>, field, line), do: quoted(rest, field <> <<c::utf8>>, line)
   defp quoted(<<>>, _field, _line), do: :error
 
