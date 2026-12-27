@@ -216,7 +216,7 @@ defmodule VolleyWeb.ContactLive do
             <thead><tr><th>Name</th><th>Phone</th><th>Company</th><th>Tags</th><th>Status</th><th>Added</th></tr></thead>
             <tbody>
               <tr :for={c <- @contacts} id={"c-#{c.id}"} class="clickable" phx-click="select" phx-value-id={c.id}>
-                <td><span class="who"><span class="avatar">{initials(c)}</span><span class="strong">{Volley.Contact.name(c) || "No name"}</span></span></td>
+                <td><span class="who"><span class="avatar">{initials(c)}</span><button type="button" class="row-open strong" aria-haspopup="dialog">{Volley.Contact.name(c) || "No name"}</button></span></td>
                 <td class="mono">{Volley.Phone.pretty(c.phone)}</td>
                 <td class="muted">{c.company}</td>
                 <td><span :for={t <- Enum.take(c.tags, 3)} class="tag">{t}</span></td>

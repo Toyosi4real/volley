@@ -132,6 +132,8 @@ code { font: 600 11px ui-monospace, "SF Mono", Menlo, monospace; background: var
 .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table tr.clickable { cursor: pointer; }
 .table tr.clickable:hover td { background: var(--raised); }
+/* The row's name is a real button, so the row can be opened from the keyboard; its click reaches the row. */
+.table .row-open { border: 0; background: none; padding: 0; text-align: left; }
 .table.tight th, .table.tight td { padding: 7px 12px; }
 .wide-col { width: 30%; }
 .clip { display: block; max-width: 46ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

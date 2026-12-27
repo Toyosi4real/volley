@@ -49,6 +49,12 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "Spring list"
     assert html =~ "(415) 555-0101"
     assert view |> element(~s(.seg button[aria-pressed="true"])) |> render() =~ "All"
+    # Each row can be reached and opened from the keyboard through the button on its name.
+    assert view |> element("#c-#{first.id} button.row-open") |> render() =~ "Person1"
+    assert view |> element("#c-#{first.id}") |> render_click() =~ ~s(role="dialog")
+    # The dialog takes the focus and keeps Tab inside it.
+    assert has_element?(view, ~s(#contact-dialog[role="dialog"][phx-hook="Phoenix.FocusWrap"]))
+    render_click(view, "close")
     view |> element(~s(.seg button), "Opted out") |> render_click()
     assert view |> element(~s(.seg button[aria-pressed="true"])) |> render() =~ "Opted out"
 

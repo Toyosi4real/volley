@@ -71,7 +71,7 @@ defmodule VolleyWeb.CoreComponents do
     ~H"""
     <div id={@id} class="modal-wrap" phx-window-keydown={@on_close} phx-key="escape">
       <div class="modal-shade" phx-click={@on_close}></div>
-      <div class={["modal", @wide && "wide"]} role="dialog" aria-modal="true" aria-labelledby={"#{@id}-title"}>
+      <.focus_wrap id={"#{@id}-dialog"} class={["modal", @wide && "wide"]} role="dialog" aria-modal="true" aria-labelledby={"#{@id}-title"}>
         <header>
           <div>
             <h2 id={"#{@id}-title"}>{@title}</h2>
@@ -81,7 +81,7 @@ defmodule VolleyWeb.CoreComponents do
         </header>
         <div class="modal-body">{render_slot(@inner_block)}</div>
         <footer :if={@footer != []}>{render_slot(@footer)}</footer>
-      </div>
+      </.focus_wrap>
     </div>
     """
   end
