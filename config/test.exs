@@ -7,7 +7,9 @@ import Config
 # Run `mix help test` for more information.
 config :volley, Volley.Repo,
   database: Path.expand("../volley_test.db", __DIR__),
-  pool_size: 5,
+  # One connection: SQLite allows a single writer, and with a pool of five the
+  # suite failed about one run in three with "Database busy".
+  pool_size: 1,
   pool: Ecto.Adapters.SQL.Sandbox
 
 # We don't run a server during test. If one is required,
