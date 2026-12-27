@@ -65,22 +65,26 @@ defmodule Volley.Csv do
   Returns a map of field => column index.
   """
   def guess_mapping(headers) do
+    # Each field lists its patterns from the surest to the loosest, and the
+    # first pattern that any free column matches wins, so "Mobile" is taken
+    # as the phone before "Order number" is, wherever they sit in the file.
     patterns = [
-      phone: ~r/phone|mobile|cell|msisdn|number|tel/i,
-      first_name: ~r/^(first|given|fname|first[ _-]?name)|^name$/i,
-      last_name: ~r/last|surname|family|lname/i,
-      email: ~r/e-?mail/i,
-      company: ~r/company|organi[sz]ation|business|account/i,
-      timezone: ~r/time[ _-]?zone|^tz$/i,
-      tags: ~r/tags?|labels?|segment/i
+      phone: [~r/phone|mobile|\bcell|msisdn/i, ~r/\btel|number/i],
+      first_name: [~r/^(first|given|fname|first[ _-]?name)/i, ~r/^(full[ _-]?)?name$/i],
+      last_name: [~r/last[ _-]?name|surname|family|lname|^last$/i],
+      email: [~r/e-?mail/i],
+      company: [~r/company|organi[sz]ation|business/i, ~r/account/i],
+      timezone: [~r/time[ _-]?zone|^tz$/i],
+      tags: [~r/\b(tags?|labels?|segments?)\b/i]
     ]
 
-    Enum.reduce(patterns, %{}, fn {field, pattern}, map ->
+    Enum.reduce(patterns, %{}, fn {field, alternatives}, map ->
       taken = Map.values(map)
+      free = headers |> Enum.with_index() |> Enum.reject(fn {_, i} -> i in taken end)
 
-      case Enum.find_index(headers, &(&1 =~ pattern)) do
+      case Enum.find_value(alternatives, fn pattern -> Enum.find(free, fn {header, _} -> header =~ pattern end) end) do
         nil -> map
-        i -> if i in taken, do: map, else: Map.put(map, field, i)
+        {_, i} -> Map.put(map, field, i)
       end
     end)
   end
