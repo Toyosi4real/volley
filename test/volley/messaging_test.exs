@@ -34,6 +34,20 @@ defmodule Volley.MessagingTest do
     refute_receive {:sms, _, _}, 100
   end
 
+  test "deleting a campaign removes its report but keeps the replies it drew and the opt-out" do
+    {c, [contact]} = sent_campaign()
+    {:ok, _} = Messaging.receive_inbound(contact.phone, "Is this still on?")
+    {:ok, _} = Messaging.receive_inbound(contact.phone, "STOP")
+    assert_receive {:sms, %{kind: "auto"}, _}
+    eventually(fn -> Repo.get_by(Message, contact_id: contact.id, kind: "auto").status == "sent" end)
+
+    assert Campaigns.delete(Campaigns.get(c.id)) == :ok
+
+    assert [%{body: "Is this still on?", campaign_id: nil}, %{body: "STOP"}, %{kind: "auto"}] = Messaging.thread(contact.id)
+    assert [%{last: "You are unsubscribed" <> _}] = Messaging.conversations()
+    assert Audience.get_contact(contact.id).status == "opted_out"
+  end
+
   test "an opted-out contact is skipped by later campaigns and START brings them back" do
     {list, [a, _b]} = list_with(2)
     Messaging.receive_inbound(a.phone, "unsubscribe")

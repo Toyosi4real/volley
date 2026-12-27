@@ -30,8 +30,17 @@ defmodule Volley.Campaigns do
     end
   end
 
+  @doc """
+  Removes a campaign and its delivery report. Replies it drew stay in the
+  inbox: they are detached first, because deleting a campaign takes every
+  message still tied to it.
+  """
   def delete(%Campaign{status: s} = c) when s in ["draft", "scheduled", "completed", "cancelled"] do
-    Repo.delete(c)
+    Repo.transaction(fn ->
+      Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.kind != "campaign"), set: [campaign_id: nil])
+      Repo.delete(c)
+    end)
+
     announce(c.id)
     :ok
   end
