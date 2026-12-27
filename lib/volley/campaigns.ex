@@ -45,7 +45,8 @@ defmodule Volley.Campaigns do
     :ok
   end
 
-  def delete(_), do: {:error, "Pause or cancel the campaign before deleting it."}
+  # Pausing is not enough: a paused campaign still has people queued.
+  def delete(_), do: {:error, "Cancel the campaign before deleting it."}
 
   @doc """
   Starts sending. Writes one queued message per person on the list (people
