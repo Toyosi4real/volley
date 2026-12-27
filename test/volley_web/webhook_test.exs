@@ -62,6 +62,12 @@ defmodule VolleyWeb.WebhookTest do
     assert Repo.get(Message, m.id).status == "sent"
   end
 
+  test "a public address set with a trailing slash still matches Twilio's signature", %{conn: conn, message: m} do
+    Application.put_env(:volley, Twilio, Keyword.put(Application.get_env(:volley, Twilio), :public_url, @public <> "/"))
+    assert signed(conn, "/webhooks/twilio/status?ref=#{m.id}", %{"MessageStatus" => "delivered"}).status == 204
+    assert Repo.get(Message, m.id).status == "delivered"
+  end
+
   test "a signed STOP reply opts the person out", %{conn: conn, contact: contact, campaign: c} do
     conn = signed(conn, "/webhooks/twilio/inbound", %{"From" => contact.phone, "To" => "+15005550006", "Body" => "STOP"})
     assert conn.status == 200

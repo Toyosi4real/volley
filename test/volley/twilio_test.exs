@@ -62,6 +62,17 @@ defmodule Volley.TwilioTest do
       assert form == %{"To" => "+14155550101", "Body" => "Hi there", "From" => "+15005550006", "StatusCallback" => "https://sms.example.test/webhooks/twilio/status?ref=42"}
     end
 
+    test "a trailing slash on the public address does not double up in the callback, and a blank one means none" do
+      answer_with(&json(&1, 201, %{"sid" => "SM1"}), public_url: "https://sms.example.test/ ")
+      assert {:ok, _} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 7})
+      assert_receive {:request, _, _, %{"StatusCallback" => "https://sms.example.test/webhooks/twilio/status?ref=7"}}
+
+      answer_with(&json(&1, 201, %{"sid" => "SM2"}), public_url: "")
+      assert {:ok, _} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 8})
+      assert_receive {:request, _, _, form}
+      refute Map.has_key?(form, "StatusCallback")
+    end
+
     test "a messaging service id is sent as such, and no callback without a public address" do
       answer_with(&json(&1, 201, %{"sid" => "SM9"}))
       Application.put_env(:volley, Twilio, Keyword.put(Application.get_env(:volley, Twilio), :from, "MGabc"))

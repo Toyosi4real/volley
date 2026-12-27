@@ -13,7 +13,23 @@ defmodule Volley.Carrier.Twilio do
   @impl true
   def label, do: "Twilio"
 
-  def config, do: Application.get_env(:volley, __MODULE__, [])
+  @doc """
+  The adapter's settings. `PUBLIC_URL` is read without a trailing slash, so
+  `https://example.com/` gives the same webhook addresses, and the same
+  signatures, as `https://example.com`. A blank one counts as not set.
+  """
+  def config do
+    cfg = Application.get_env(:volley, __MODULE__, [])
+
+    case cfg[:public_url] do
+      url when is_binary(url) ->
+        trimmed = url |> String.trim() |> String.trim_trailing("/")
+        Keyword.put(cfg, :public_url, if(trimmed == "", do: nil, else: trimmed))
+
+      _ ->
+        cfg
+    end
+  end
 
   @impl true
   def send_sms(%{to: to, body: body, ref: ref}) do
