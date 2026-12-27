@@ -148,6 +148,17 @@ defmodule Volley.CampaignsTest do
     assert [{"Number is a landline", 1}] = Campaigns.failure_reasons(c.id)
   end
 
+  test "a carrier adapter that crashes fails the message instead of leaving the campaign stuck" do
+    {list, _} = list_with(2)
+    Fake.setup(self(), fn %{to: to} -> if String.ends_with?(to, "0101"), do: raise("socket closed"), else: {:ok, "OK"} end)
+
+    {:ok, c} = Campaigns.launch(campaign(list))
+    done(c)
+
+    assert statuses(c.id) == %{"sent" => 1, "failed" => 1}
+    assert [{"The carrier connection broke, so this may or may not have been sent: socket closed", 1}] = Campaigns.failure_reasons(c.id)
+  end
+
   test "sending hours: people outside their local window are held, the rest are sent" do
     # A window that is open now in UTC and shut in a zone twelve hours away.
     now = DateTime.utc_now()

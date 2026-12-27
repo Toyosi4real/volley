@@ -16,7 +16,7 @@ defmodule Volley.Messaging do
   growing delay; after #{@max_attempts} tries it is marked failed.
   """
   def dispatch(%Message{} = m, phone, price_micros) do
-    case Carrier.send_sms(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
+    case hand_over(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
       {:ok, carrier_id} ->
         now = now()
         Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, error: nil, updated_at: now])
@@ -39,6 +39,17 @@ defmodule Volley.Messaging do
   end
 
   def backoff_seconds(attempt), do: min(60, Integer.pow(2, attempt))
+
+  # An adapter that crashes must not leave the message marked `sending` for
+  # ever, which would also keep its campaign from finishing. It is not tried
+  # again, because the crash may have come after the carrier took it.
+  defp hand_over(message) do
+    Carrier.send_sms(message)
+  rescue
+    error -> {:error, :permanent, "The carrier connection broke, so this may or may not have been sent: #{Exception.message(error)}"}
+  catch
+    kind, reason -> {:error, :permanent, "The carrier connection broke, so this may or may not have been sent: #{inspect({kind, reason})}"}
+  end
 
   defp fail(m, reason) do
     Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "failed", error: String.slice(reason, 0, 250), updated_at: now()])
