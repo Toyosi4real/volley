@@ -35,7 +35,7 @@ defmodule VolleyWeb.Format do
 
   defp span(s) when s < 90, do: "1 min"
   defp span(s) when s < 3600, do: "#{div(s, 60)} min"
-  defp span(s) when s < 5400, do: "1 hour"
+  defp span(s) when s < 7200, do: "1 hour"
   defp span(s) when s < 86_400, do: "#{div(s, 3600)} hours"
   defp span(s) when s < 172_800, do: "1 day"
   defp span(s), do: "#{div(s, 86_400)} days"
