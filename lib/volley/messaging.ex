@@ -1,0 +1,194 @@
+defmodule Volley.Messaging do
+  @moduledoc """
+  Single messages: handing one to the carrier, recording what became of it,
+  and taking in replies, including the keywords that unsubscribe people.
+  """
+  import Ecto.Query
+  alias Volley.{Repo, Message, Contact, Carrier, Audience, Settings, Keywords, Segments, Phone}
+
+  @max_attempts 4
+
+  def max_attempts, do: @max_attempts
+
+  @doc """
+  Hands a message already marked `sending` to the carrier and records the
+  answer. A busy carrier puts a campaign message back in the queue with a
+  growing delay; after #{@max_attempts} tries it is marked failed.
+  """
+  def dispatch(%Message{} = m, phone, price_micros) do
+    case Carrier.send_sms(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
+      {:ok, carrier_id} ->
+        now = now()
+        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, error: nil, updated_at: now])
+        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent"])
+        changed(m)
+        :sent
+
+      {:error, :transient, reason} when m.attempts < @max_attempts ->
+        wait = backoff_seconds(m.attempts)
+        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "queued", error: reason, not_before: DateTime.add(now(), wait), updated_at: now()])
+        changed(m)
+        {:retry, wait}
+
+      {:error, :transient, reason} ->
+        fail(m, "Gave up after #{@max_attempts} tries. Last answer: #{reason}")
+
+      {:error, :permanent, reason} ->
+        fail(m, reason)
+    end
+  end
+
+  def backoff_seconds(attempt), do: min(60, Integer.pow(2, attempt))
+
+  defp fail(m, reason) do
+    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "failed", error: String.slice(reason, 0, 250), updated_at: now()])
+    changed(m)
+    :failed
+  end
+
+  @doc "A delivery receipt from the carrier. `ref` is the message id."
+  def record_status(ref, status, reason) when status in ["delivered", "failed"] do
+    now = now()
+    set = if status == "delivered", do: [status: "delivered", delivered_at: now, updated_at: now], else: [status: "failed", error: reason || "The carrier could not deliver it", updated_at: now]
+
+    # A receipt never overturns a final state, and can arrive before our own "sent".
+    case Repo.update_all(from(x in Message, where: x.id == ^ref and x.status in ["sending", "sent"], select: x), set: set) do
+      {1, [m]} -> changed(m); :ok
+      _ -> :ignored
+    end
+  end
+
+  @doc """
+  A text from a person. Unknown senders become contacts. STOP and its
+  relatives unsubscribe, START resubscribes, HELP gets the help text; each of
+  those is answered automatically.
+  """
+  def receive_inbound(from, body) when is_binary(body) do
+    settings = Settings.all()
+
+    with {:ok, phone} <- Phone.normalize(from, settings["default_country"]) do
+      contact = find_or_create(phone)
+      now = now()
+      body = String.slice(body, 0, 1600)
+
+      source =
+        Repo.one(
+          from m in Message,
+            where: m.contact_id == ^contact.id and m.kind == "campaign" and m.status in ["sent", "delivered"] and m.sent_at > ^DateTime.add(now, -7, :day),
+            order_by: [desc: m.id],
+            limit: 1
+        )
+
+      {:ok, inbound} =
+        Repo.insert(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: body, segments: Segments.count(body).segments, status: "received"})
+
+      if source && is_nil(source.replied_at), do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
+      Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])
+
+      case Keywords.classify(body) do
+        :stop ->
+          Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword"))
+          auto_reply(contact, settings["stop_reply"], settings)
+
+        :start ->
+          Audience.opt_in(contact)
+          auto_reply(contact, settings["start_reply"], settings)
+
+        :help ->
+          auto_reply(contact, settings["help_reply"], settings)
+
+        :none ->
+          :ok
+      end
+
+      Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:inbound, contact.id})
+      Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+      if source, do: changed(source)
+      {:ok, inbound}
+    else
+      {:error, why} -> {:error, "sender #{inspect(from)} is not a phone number (#{why})"}
+    end
+  end
+
+  defp find_or_create(phone) do
+    case Audience.get_contact_by_phone(phone) do
+      nil ->
+        Repo.insert!(%Contact{phone: phone}, on_conflict: :nothing, conflict_target: :phone)
+        Audience.get_contact_by_phone(phone)
+
+      contact ->
+        contact
+    end
+  end
+
+  # The one message the law lets you send someone who has just opted out: the confirmation.
+  defp auto_reply(contact, text, settings), do: send_direct(contact, text, "auto", settings)
+
+  @doc "A reply typed by a person in the inbox. Refused for anyone who has opted out."
+  def send_reply(%Contact{} = contact, body) do
+    body = String.trim(body)
+    fresh = Audience.get_contact(contact.id)
+
+    cond do
+      fresh == nil -> {:error, "This contact no longer exists."}
+      fresh.status == "opted_out" -> {:error, "This person has opted out, so nothing can be sent to them."}
+      body == "" -> {:error, "Write a message first."}
+      Segments.count(body).segments > 10 -> {:error, "That message is too long to send as a text."}
+      true -> {:ok, send_direct(fresh, body, "reply", Settings.all())}
+    end
+  end
+
+  defp send_direct(contact, body, kind, settings) do
+    m = Repo.insert!(%Message{contact_id: contact.id, direction: "outbound", kind: kind, body: body, segments: Segments.count(body).segments, status: "sending", attempts: 1})
+    price = Settings.price_micros(settings)
+    Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> direct_loop(m, contact.phone, price) end)
+    Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:outbound, contact.id})
+    m
+  end
+
+  defp direct_loop(m, phone, price) do
+    case dispatch(m, phone, price) do
+      {:retry, wait} ->
+        Process.sleep(wait * direct_retry_unit())
+        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [status: "sending"], inc: [attempts: 1])
+        direct_loop(%{m | attempts: m.attempts + 1}, phone, price)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp direct_retry_unit, do: Application.get_env(:volley, :direct_retry_unit_ms, 1000)
+
+  # ---- inbox ----
+
+  def conversations(opts \\ %{}) do
+    q =
+      from c in Contact,
+        where: not is_nil(c.last_inbound_at),
+        order_by: [desc: c.last_inbound_at, desc: c.id],
+        limit: ^Map.get(opts, :limit, 60),
+        select: %{contact: c, last: fragment("(SELECT body FROM messages m WHERE m.contact_id = ? AND m.status NOT IN ('queued','skipped','cancelled') ORDER BY m.id DESC LIMIT 1)", c.id),
+          last_direction: fragment("(SELECT direction FROM messages m WHERE m.contact_id = ? AND m.status NOT IN ('queued','skipped','cancelled') ORDER BY m.id DESC LIMIT 1)", c.id)}
+
+    q = if Map.get(opts, :unread), do: from(c in q, where: c.unread > 0), else: q
+    Repo.all(q)
+  end
+
+  def unread_count, do: Repo.one(from c in Contact, where: c.unread > 0, select: count())
+
+  def thread(contact_id) do
+    Repo.all(from m in Message, where: m.contact_id == ^contact_id and m.status not in ["queued", "skipped", "cancelled"], order_by: [asc: m.id], preload: [:campaign])
+  end
+
+  def mark_read(contact_id) do
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact_id and c.unread > 0), set: [unread: 0])
+    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+    :ok
+  end
+
+  defp changed(%{campaign_id: nil, contact_id: contact_id}), do: Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:status, contact_id})
+  defp changed(%{campaign_id: id}), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:progress, id})
+
+  defp now, do: DateTime.utc_now(:second)
+end

@@ -1,0 +1,135 @@
+defmodule VolleyWeb.SettingsLive do
+  use VolleyWeb, :live_view
+  alias Volley.{Settings, QuietHours, Keywords, Carrier}
+
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, page_title: "Settings", s: form_values(Settings.all()), errors: %{}, saved: false)}
+  end
+
+  defp form_values(s) do
+    s
+    |> Map.put("quiet_start_t", hhmm(s["quiet_start"]))
+    |> Map.put("quiet_end_t", hhmm(s["quiet_end"]))
+    |> Map.put("price", :erlang.float_to_binary(String.to_integer(s["price_micros"]) / 10_000, decimals: 2))
+  end
+
+  defp hhmm(min) do
+    m = String.to_integer(min)
+    if m >= 1440, do: "23:59", else: "#{String.pad_leading(to_string(div(m, 60)), 2, "0")}:#{String.pad_leading(to_string(rem(m, 60)), 2, "0")}"
+  end
+
+  defp minutes(text) do
+    case String.split(text || "", ":") do
+      [h, m] -> with {h, ""} <- Integer.parse(h), {m, ""} <- Integer.parse(m), do: to_string(h * 60 + m), else: (_ -> "x")
+      _ -> "x"
+    end
+  end
+
+  def handle_event("change", %{"s" => params}, socket), do: {:noreply, assign(socket, s: Map.merge(socket.assigns.s, params), saved: false)}
+
+  def handle_event("save", %{"s" => params}, socket) do
+    price =
+      case Float.parse(String.trim(params["price"] || "")) do
+        {cents, ""} when cents >= 0 and cents <= 100 -> to_string(round(cents * 10_000))
+        _ -> "x"
+      end
+
+    update = params |> Map.drop(["price", "quiet_start_t", "quiet_end_t"]) |> Map.merge(%{"quiet_start" => minutes(params["quiet_start_t"]), "quiet_end" => minutes(params["quiet_end_t"]), "price_micros" => price})
+
+    case Settings.update(update) do
+      :ok -> {:noreply, socket |> assign(s: form_values(Settings.all()), errors: %{}, saved: true, workspace: Settings.get("workspace"), zone: Settings.get("default_timezone")) |> put_flash(:info, "Settings saved.")}
+      {:error, errors} -> {:noreply, assign(socket, s: Map.merge(socket.assigns.s, params), errors: errors, saved: false)}
+    end
+  end
+
+  def render(assigns) do
+    tw = Volley.Carrier.Twilio.config()
+    assigns = assign(assigns, simulated: Carrier.simulated?(), carrier: Carrier.label(), public_url: tw[:public_url], from: tw[:from])
+
+    ~H"""
+    <Layouts.app flash={@flash} active={:settings} unread={@unread} workspace={@workspace}>
+      <header class="page-head"><div><h1>Settings</h1><p>How this workspace sends, and the rules it keeps.</p></div></header>
+
+      <div class="settings">
+        <form id="settings" phx-change="change" phx-submit="save" class="settings-main" autocomplete="off">
+          <section class="card pad">
+            <h2>Workspace</h2>
+            <div class="field-row">
+              <label class="field"><span>Workspace name</span><input type="text" name="s[workspace]" value={@s["workspace"]} maxlength="60" class={@errors["workspace"] && "bad"} /><em :if={@errors["workspace"]}>A name {@errors["workspace"]}.</em></label>
+              <label class="field"><span>Sender name shown in previews</span><input type="text" name="s[sender_name]" value={@s["sender_name"]} maxlength="30" placeholder="Your brand" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Default country for numbers</span>
+                <select name="s[default_country]"><option :for={c <- Volley.Phone.countries()} value={c} selected={@s["default_country"] == c}>{c}</option></select>
+                <small>Numbers written without a country code are read as this country's.</small>
+              </label>
+              <label class="field">
+                <span>Price for one message part (US cents)</span>
+                <input type="text" inputmode="decimal" name="s[price]" value={@s["price"]} class={@errors["price_micros"] && "bad"} />
+                <em :if={@errors["price_micros"]}>Enter a price in cents, such as 0.83.</em>
+                <small>Used for estimates and reports. Your carrier's bill is the real figure.</small>
+              </label>
+            </div>
+          </section>
+
+          <section class="card pad">
+            <h2>Sending hours</h2>
+            <p class="lede">Campaigns that respect sending hours only text each person inside this window, in that person's own time zone.</p>
+            <div class="field-row three">
+              <label class="field"><span>From</span><input type="time" name="s[quiet_start_t]" value={@s["quiet_start_t"]} class={@errors["quiet_start"] && "bad"} /></label>
+              <label class="field"><span>Until</span><input type="time" name="s[quiet_end_t]" value={@s["quiet_end_t"]} class={@errors["quiet_end"] && "bad"} /><em :if={@errors["quiet_end"]}>The end {@errors["quiet_end"]}.</em></label>
+              <label class="field"><span>Time zone for contacts without one</span><input type="text" name="s[default_timezone]" value={@s["default_timezone"]} class={@errors["default_timezone"] && "bad"} /><em :if={@errors["default_timezone"]}>That {@errors["default_timezone"]}.</em></label>
+            </div>
+            <p class="hint">US law (TCPA) forbids marketing texts before 8am or after 9pm in the recipient's time. A narrower window leaves room for a wrong time zone.</p>
+          </section>
+
+          <section class="card pad">
+            <h2>Automatic replies</h2>
+            <p class="lede">Sent at once when someone texts a keyword. These keywords are fixed, because carriers require them.</p>
+            <label class="field"><span>When someone texts <code :for={w <- Enum.take(Keywords.stop_words(), 5)}>{String.upcase(w)}</code></span><textarea name="s[stop_reply]" rows="2" class={@errors["stop_reply"] && "bad"}>{@s["stop_reply"]}</textarea><small>They are opted out immediately and never texted again unless they text START.</small></label>
+            <label class="field"><span>When someone texts <code :for={w <- Enum.take(Keywords.start_words(), 3)}>{String.upcase(w)}</code></span><textarea name="s[start_reply]" rows="2" class={@errors["start_reply"] && "bad"}>{@s["start_reply"]}</textarea></label>
+            <label class="field"><span>When someone texts <code :for={w <- Keywords.help_words()}>{String.upcase(w)}</code></span><textarea name="s[help_reply]" rows="2" class={@errors["help_reply"] && "bad"}>{@s["help_reply"]}</textarea></label>
+          </section>
+
+          <div class="composer-actions"><span :if={@saved} class="saved"><.icon name="check" />Saved</span><button type="submit" class="btn primary">Save settings</button></div>
+        </form>
+
+        <aside class="settings-side">
+          <section class="card pad">
+            <h2>Carrier</h2>
+            <div class={["carrier-card", @simulated && "sim"]}>
+              <i></i>
+              <div><strong>{@carrier}</strong><span>{if @simulated, do: "Messages are simulated. Nobody receives a text and nothing is charged.", else: "Live. Messages are sent from #{@from}."}</span></div>
+            </div>
+            <div :if={@simulated}>
+              <p class="lede">To send real texts, start Volley with your own Twilio account:</p>
+              <pre class="code">TWILIO_ACCOUNT_SID=AC…
+    TWILIO_AUTH_TOKEN=…
+    TWILIO_FROM=+1…
+    PUBLIC_URL=https://your-domain</pre>
+              <p class="hint">The simulator delivers about 95% of messages, fails the rest the way real carriers do, and has a few people write back, some to say STOP.</p>
+            </div>
+            <div :if={not @simulated}>
+              <p class="lede">Set these as webhooks on your Twilio number so receipts and replies reach Volley:</p>
+              <dl class="facts tall">
+                <div><dt>A message comes in</dt><dd class="mono">{@public_url || "PUBLIC_URL is not set"}/webhooks/twilio/inbound</dd></div>
+                <div><dt>Status callback</dt><dd>Set by Volley on each message</dd></div>
+              </dl>
+              <p :if={!@public_url} class="form-error">PUBLIC_URL is not set, so delivery receipts and replies cannot arrive.</p>
+            </div>
+          </section>
+          <section class="card pad">
+            <h2>What Volley enforces</h2>
+            <ul class="rules">
+              <li><.icon name="shield" /><span><strong>Opt-outs are final.</strong> A STOP reply blocks every later message to that number, in campaigns and in the inbox.</span></li>
+              <li><.icon name="clock" /><span><strong>Sending hours.</strong> {QuietHours.format_minutes(String.to_integer(Settings.get("quiet_start")))} to {QuietHours.format_minutes(String.to_integer(Settings.get("quiet_end")))}, recipient's time.</span></li>
+              <li><.icon name="check" /><span><strong>One message each.</strong> A campaign cannot text the same person twice, even after a crash.</span></li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+    </Layouts.app>
+    """
+  end
+end

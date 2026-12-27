@@ -1,0 +1,116 @@
+defmodule VolleyWeb.Format do
+  @moduledoc "How numbers, money and times are written on screen."
+
+  def num(nil), do: "0"
+  def num(n) when is_integer(n), do: n |> Integer.to_string() |> String.replace(~r/\B(?=(\d{3})+(?!\d))/, ",")
+
+  @doc "Millionths of a dollar as dollars: 8300 is $0.0083, 12_450_000 is $12.45."
+  def money(micros) when is_integer(micros) do
+    cond do
+      micros == 0 -> "$0.00"
+      micros < 10_000 -> "$" <> :erlang.float_to_binary(micros / 1_000_000, decimals: 4)
+      true ->
+        cents = round(micros / 10_000)
+        "$" <> num(div(cents, 100)) <> "." <> String.pad_leading(to_string(rem(cents, 100)), 2, "0")
+    end
+  end
+
+  def pct(_, 0), do: "–"
+  def pct(part, whole), do: :erlang.float_to_binary(part * 100 / whole, decimals: 1) <> "%"
+
+  def ratio(_, 0), do: 0.0
+  def ratio(part, whole), do: min(100.0, part * 100 / whole)
+
+  def ago(nil), do: ""
+
+  def ago(%DateTime{} = t) do
+    s = DateTime.diff(DateTime.utc_now(), t)
+
+    cond do
+      s < 0 -> "in " <> span(-s)
+      s < 45 -> "just now"
+      true -> span(s) <> " ago"
+    end
+  end
+
+  defp span(s) when s < 90, do: "1 min"
+  defp span(s) when s < 3600, do: "#{div(s, 60)} min"
+  defp span(s) when s < 5400, do: "1 hour"
+  defp span(s) when s < 86_400, do: "#{div(s, 3600)} hours"
+  defp span(s) when s < 172_800, do: "1 day"
+  defp span(s), do: "#{div(s, 86_400)} days"
+
+  @doc "A time in the workspace's zone: `Dec 26, 3:04 pm`."
+  def at(nil, _zone), do: "–"
+
+  def at(%DateTime{} = t, zone) do
+    local = local(t, zone)
+    "#{Calendar.strftime(local, "%b")} #{local.day}, #{clock(local)}"
+  end
+
+  def clock(%DateTime{} = t, zone), do: t |> local(zone) |> clock()
+
+  defp clock(local) do
+    h = case rem(local.hour, 12) do 0 -> 12; x -> x end
+    "#{h}:#{String.pad_leading(to_string(local.minute), 2, "0")} #{if local.hour < 12, do: "am", else: "pm"}"
+  end
+
+  def day(%DateTime{} = t, zone) do
+    local = local(t, zone)
+    today = DateTime.utc_now() |> local(zone) |> DateTime.to_date()
+
+    case Date.diff(today, DateTime.to_date(local)) do
+      0 -> "Today"
+      1 -> "Yesterday"
+      _ -> "#{Calendar.strftime(local, "%A")}, #{Calendar.strftime(local, "%b")} #{local.day}"
+    end
+  end
+
+  def local(%DateTime{} = t, zone) do
+    case DateTime.shift_zone(t, zone, Tz.TimeZoneDatabase) do
+      {:ok, l} -> l
+      _ -> t
+    end
+  end
+
+  def duration(nil, _), do: "–"
+  def duration(_, nil), do: "–"
+
+  def duration(from, to) do
+    s = max(DateTime.diff(to, from), 0)
+
+    cond do
+      s < 60 -> "#{s} s"
+      s < 3600 -> "#{div(s, 60)} min #{rem(s, 60)} s"
+      true -> "#{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+    end
+  end
+
+  def initials(contact) do
+    case {contact.first_name, contact.last_name} do
+      {f, l} when f not in [nil, ""] and l not in [nil, ""] -> String.upcase(String.first(f) <> String.first(l))
+      {f, _} when f not in [nil, ""] -> String.upcase(String.first(f))
+      {_, l} when l not in [nil, ""] -> String.upcase(String.first(l))
+      _ -> "#"
+    end
+  end
+
+  def contact_name(contact), do: Volley.Contact.name(contact) || Volley.Phone.pretty(contact.phone)
+
+  def status_label("queued"), do: "Queued"
+  def status_label("sending"), do: "Sending"
+  def status_label("sent"), do: "Sent"
+  def status_label("delivered"), do: "Delivered"
+  def status_label("failed"), do: "Failed"
+  def status_label("skipped"), do: "Skipped"
+  def status_label("cancelled"), do: "Cancelled"
+  def status_label("received"), do: "Received"
+  def status_label("draft"), do: "Draft"
+  def status_label("scheduled"), do: "Scheduled"
+  def status_label("running"), do: "Sending"
+  def status_label("paused"), do: "Paused"
+  def status_label("completed"), do: "Completed"
+  def status_label("subscribed"), do: "Subscribed"
+  def status_label("opted_out"), do: "Opted out"
+  def status_label(other), do: other
+end

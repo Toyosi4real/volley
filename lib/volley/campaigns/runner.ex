@@ -1,0 +1,138 @@
+defmodule Volley.Campaigns.Runner do
+  @moduledoc """
+  One process per running campaign.
+
+  Every tick it asks its token bucket how many messages it may send, takes
+  that many from the queue, and for each one: drops it if the person has
+  opted out since launch, holds it if it is outside their sending hours, and
+  otherwise marks it `sending` and hands it to a task that calls the carrier.
+  The process holds no state worth saving: the queue is the database, so
+  pausing is stopping the process and resuming is starting another.
+  """
+  use GenServer, restart: :transient
+  import Ecto.Query
+  alias Volley.{Repo, Campaign, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
+
+  @tick 100
+  @idle_tick 1000
+
+  def start(id), do: DynamicSupervisor.start_child(Volley.Campaigns.Supervisor, {__MODULE__, id})
+
+  def stop(id) do
+    case Registry.lookup(Volley.Campaigns.Registry, id) do
+      [{pid, _}] ->
+        # A normal stop waits for the batch in hand, so no message is left half-claimed.
+        try do
+          GenServer.stop(pid, :normal, 15_000)
+        catch
+          :exit, _ -> :ok
+        end
+
+        await_unregistered(id, 100)
+
+      [] ->
+        :ok
+    end
+  end
+
+  defp await_unregistered(_id, 0), do: :ok
+
+  defp await_unregistered(id, tries) do
+    if running?(id) do
+      Process.sleep(5)
+      await_unregistered(id, tries - 1)
+    else
+      :ok
+    end
+  end
+
+  def running?(id), do: Registry.lookup(Volley.Campaigns.Registry, id) != []
+
+  def start_link(id), do: GenServer.start_link(__MODULE__, id, name: {:via, Registry, {Volley.Campaigns.Registry, id}})
+
+  @impl true
+  def init(id) do
+    send(self(), :tick)
+    {:ok, %{id: id, bucket: nil, rate: nil}}
+  end
+
+  @impl true
+  def handle_info(:tick, state) do
+    case Repo.get(Campaign, state.id) do
+      %Campaign{status: "running"} = campaign ->
+        state = with_bucket(state, campaign.rate_per_second)
+        {allowed, bucket} = TokenBucket.take(state.bucket, max(campaign.rate_per_second, 1), mono())
+        {used, due_left?} = if allowed > 0, do: send_batch(campaign, allowed), else: {0, true}
+        # give back what was not needed, so a held message does not cost a send
+        bucket = TokenBucket.give_back(bucket, allowed - used)
+
+        if finished?(campaign.id) do
+          Campaigns.complete(campaign.id)
+          {:stop, :normal, state}
+        else
+          Process.send_after(self(), :tick, if(due_left?, do: @tick, else: @idle_tick))
+          {:noreply, %{state | bucket: bucket}}
+        end
+
+      _ ->
+        {:stop, :normal, state}
+    end
+  end
+
+  defp with_bucket(%{rate: rate} = state, rate), do: state
+  defp with_bucket(state, rate), do: %{state | rate: rate, bucket: TokenBucket.new(rate, mono())}
+
+  defp mono, do: System.monotonic_time(:millisecond)
+
+  # Returns {messages handed to the carrier, whether more may be due right away}.
+  defp send_batch(campaign, allowed) do
+    now = DateTime.utc_now(:second)
+    settings = Settings.all()
+    window = Settings.quiet_window(settings)
+    price = Settings.price_micros(settings)
+
+    batch =
+      Repo.all(
+        from m in Message,
+          where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now),
+          order_by: m.id,
+          limit: ^allowed,
+          preload: [:contact]
+      )
+
+    used =
+      Enum.count(batch, fn m ->
+        zone = m.contact.timezone || settings["default_timezone"]
+
+        cond do
+          m.contact.status == "opted_out" ->
+            set(m, status: "skipped", error: "Opted out before this message was sent")
+            false
+
+          campaign.quiet_hours and match?({:wait, _}, QuietHours.check(DateTime.utc_now(), zone, window)) ->
+            {:wait, at} = QuietHours.check(DateTime.utc_now(), zone, window)
+            set(m, not_before: at)
+            false
+
+          true ->
+            # Claim it before calling the carrier, so no other process can send it too.
+            case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
+              {1, _} ->
+                m = %{m | attempts: m.attempts + 1, status: "sending"}
+                Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> Messaging.dispatch(m, m.contact.phone, price) end)
+                true
+
+              _ ->
+                false
+            end
+        end
+      end)
+
+    if batch != [], do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:progress, campaign.id})
+    {used, length(batch) == allowed}
+  end
+
+  defp set(m, fields), do: Repo.update_all(from(x in Message, where: x.id == ^m.id), set: Keyword.put(fields, :updated_at, DateTime.utc_now(:second)))
+
+  defp finished?(id), do: not Repo.exists?(from m in Message, where: m.campaign_id == ^id and m.status in ["queued", "sending"])
+end

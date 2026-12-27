@@ -1,0 +1,234 @@
+defmodule Volley.CampaignsTest do
+  use Volley.DataCase, async: false
+  import Volley.TestHelpers
+  alias Volley.{Audience, Campaigns, Messaging, Repo, Message, Settings}
+  alias Volley.Campaigns.{Runner, Scheduler}
+  alias Volley.Carrier.Fake
+
+  setup do
+    Fake.setup(self())
+    on_exit(&quiesce/0)
+    :ok
+  end
+
+  defp done(c), do: eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+
+  test "a campaign texts everyone on the list once, with their own merge fields, and completes" do
+    {list, _} = list_with(25)
+    {:ok, c} = Campaigns.launch(campaign(list, %{body: "Hi {{first_name}}, it's on"}))
+    done(c)
+
+    bodies = for _ <- 1..25, do: (assert_receive({:sms, %{body: b}, _}); b)
+    assert Enum.sort(bodies) == Enum.sort(for i <- 1..25, do: "Hi Person#{i}, it's on")
+    refute_receive {:sms, _, _}, 100
+    assert %{total: 25, sent: 25, handed: 25, segments: 25} = Campaigns.stats(c.id)
+    c = Campaigns.get(c.id)
+    assert c.started_at && c.finished_at
+    refute Runner.running?(c.id)
+  end
+
+  test "validation: empty and overlong messages, bad merge fields, bad rates, past schedules" do
+    {list, _} = list_with(1)
+    errs = fn attrs -> {:error, cs} = Campaigns.create(Map.merge(%{name: "x", body: "hi", list_id: list.id}, attrs)); errors_on(cs) end
+    assert %{body: ["is empty"]} = errs.(%{body: "   "})
+    assert %{body: ["is too long: carriers accept at most 10 parts, and this is 11"]} = errs.(%{body: String.duplicate("a", 1531)})
+    assert %{body: ["has a merge field that is not written correctly: {first_name}"]} = errs.(%{body: "Hi {first_name}"})
+    assert %{rate_per_second: [_]} = errs.(%{rate_per_second: 0})
+    assert %{rate_per_second: [_]} = errs.(%{rate_per_second: 500})
+    assert %{scheduled_at: ["is in the past"]} = errs.(%{scheduled_at: ~U[2020-01-01 00:00:00Z]})
+    assert %{name: ["is needed"], list_id: ["has not been chosen"]} = errs.(%{name: " ", list_id: nil})
+  end
+
+  test "a list nobody can be texted on cannot be launched" do
+    {list, [c]} = list_with(1)
+    Audience.opt_out(c, "manual")
+    assert {:error, "Nobody on this list can be texted" <> _} = Campaigns.launch(campaign(list))
+    {:ok, empty} = Audience.create_list(%{name: "Empty"})
+    assert {:error, "Nobody on this list" <> _} = Campaigns.launch(campaign(empty))
+  end
+
+  test "launching twice cannot text anyone twice" do
+    {list, _} = list_with(5)
+    c = campaign(list)
+    {:ok, launched} = Campaigns.launch(c)
+    assert {:error, "This campaign has already been started."} = Campaigns.launch(launched)
+    done(c)
+    # even a stale copy that still says "draft" adds no second message per contact
+    Campaigns.launch(c)
+    eventually(fn -> not Runner.running?(c.id) end)
+    assert Repo.aggregate(from(m in Message, where: m.campaign_id == ^c.id), :count) == 5
+    for _ <- 1..5, do: assert_receive({:sms, _, _})
+    refute_receive {:sms, _, _}, 150
+  end
+
+  test "someone who opts out after launch but before their turn is not texted" do
+    {list, contacts} = list_with(30)
+    last = List.last(contacts)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 10}))
+    Audience.opt_out(last, "manual")
+    done(c)
+    assert %{sent: 29, skipped: 1} = Campaigns.stats(c.id)
+    assert [%{error: "Opted out before this message was sent", contact: %{id: id}}] = Campaigns.recipients(c.id, %{status: "skipped"})
+    assert id == last.id
+  end
+
+  test "the rate limit holds: 30 messages at 20 a second take about a second and a half" do
+    {list, _} = list_with(30)
+    started = System.monotonic_time(:millisecond)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 20}))
+    done(c)
+    elapsed = System.monotonic_time(:millisecond) - started
+    assert elapsed >= 1300, "finished in #{elapsed} ms, faster than the limit allows"
+    assert elapsed < 3500
+
+    times = for _ <- 1..30, do: (assert_receive({:sms, _, _}); System.monotonic_time(:millisecond))
+    assert length(times) == 30
+  end
+
+  test "pause stops sending, resume carries on from where it was, nobody is texted twice" do
+    {list, _} = list_with(40)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 20}))
+    eventually(fn -> Campaigns.stats(c.id).handed >= 5 end)
+    {:ok, c} = Campaigns.pause(c)
+    refute Runner.running?(c.id)
+    eventually(fn -> Campaigns.stats(c.id).sending == 0 end)
+    at_pause = Campaigns.stats(c.id).sent
+    assert at_pause < 40
+    Process.sleep(250)
+    assert Campaigns.stats(c.id).sent == at_pause
+    assert {:error, _} = Campaigns.pause(c)
+
+    {:ok, c} = Campaigns.resume(c)
+    done(c)
+    assert %{sent: 40} = Campaigns.stats(c.id)
+    phones = for _ <- 1..40, do: (assert_receive({:sms, %{to: to}, _}); to)
+    assert length(Enum.uniq(phones)) == 40
+    refute_receive {:sms, _, _}, 100
+  end
+
+  test "cancel stops for good: queued messages are never sent" do
+    {list, _} = list_with(40)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 10}))
+    eventually(fn -> Campaigns.stats(c.id).handed >= 3 end)
+    {:ok, c} = Campaigns.cancel(c)
+    eventually(fn -> Campaigns.stats(c.id).sending == 0 end)
+    stats = Campaigns.stats(c.id)
+    assert stats.cancelled > 0 and stats.queued == 0
+    assert stats.sent + stats.cancelled == 40
+    Process.sleep(200)
+    assert Campaigns.stats(c.id).sent == stats.sent
+    assert {:error, "Only a paused campaign can be resumed."} = Campaigns.resume(c)
+    assert {:error, "This campaign has already finished."} = Campaigns.cancel(c)
+  end
+
+  test "a busy carrier is retried with a delay; a refusal is final at once" do
+    {:ok, agent} = Agent.start_link(fn -> %{} end)
+
+    Fake.setup(self(), fn %{to: to} ->
+      n = Agent.get_and_update(agent, fn seen -> {Map.get(seen, to, 0), Map.update(seen, to, 1, &(&1 + 1))} end)
+
+      cond do
+        to == "+14155550101" and n == 0 -> {:error, :transient, "503"}
+        to == "+14155550102" -> {:error, :permanent, "Number is a landline"}
+        true -> {:ok, "ok-#{to}"}
+      end
+    end)
+
+    {list, _} = list_with(3)
+    {:ok, c} = Campaigns.launch(campaign(list))
+    eventually(fn -> statuses(c.id)["queued"] == 1 && statuses(c.id)["failed"] == 1 end)
+    [retrying] = Campaigns.recipients(c.id, %{status: "queued"})
+    assert %{attempts: 1, error: "503"} = retrying
+    assert DateTime.compare(retrying.not_before, DateTime.utc_now()) == :gt
+    assert Campaigns.get(c.id).status == "running"
+
+    done(c)
+    assert %{sent: 2, failed: 1} = Campaigns.stats(c.id)
+    assert Repo.get(Message, retrying.id).attempts == 2
+    assert [{"Number is a landline", 1}] = Campaigns.failure_reasons(c.id)
+  end
+
+  test "sending hours: people outside their local window are held, the rest are sent" do
+    # A window that is open now in UTC and shut in a zone twelve hours away.
+    now = DateTime.utc_now()
+    minute = now.hour * 60 + now.minute
+    Settings.put("default_timezone", "Etc/UTC")
+    Settings.put("quiet_start", to_string(max(minute - 120, 0)))
+    Settings.put("quiet_end", to_string(min(minute + 120, 1440)))
+
+    {list, [_a, b]} = list_with(2)
+    Repo.update_all(from(c in Volley.Contact, where: c.id == ^b.id), set: [timezone: "Etc/GMT+12"])
+    {:ok, c} = Campaigns.launch(campaign(list, %{quiet_hours: true}))
+
+    eventually(fn -> Campaigns.stats(c.id).sent == 1 end)
+    assert_receive {:sms, %{to: "+14155550101"}, _}
+    {1, opens} = eventually(fn -> case Campaigns.waiting(c.id) do {1, t} -> {1, t}; _ -> nil end end)
+    assert DateTime.compare(opens, now) == :gt
+    assert Campaigns.get(c.id).status == "running"
+    refute_receive {:sms, %{to: "+14155550102"}, _}, 300
+
+    # with sending hours off for the campaign, the held message goes
+    Campaigns.cancel(Campaigns.get(c.id))
+  end
+
+  test "after a restart: running campaigns resume, and a message caught mid-send is failed, not resent" do
+    {list, _} = list_with(6)
+    c = campaign(list)
+    # the state a crash leaves behind: running, some queued, one claimed but with no answer recorded
+    {:ok, c} = Campaigns.launch(c)
+    Runner.stop(c.id)
+    eventually(fn -> Campaigns.stats(c.id).sending == 0 end)
+    for _ <- 1..Campaigns.stats(c.id).sent//1, do: assert_receive({:sms, _, _})
+    Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id), set: [status: "queued", sent_at: nil])
+    [stuck | _] = Repo.all(from m in Message, where: m.campaign_id == ^c.id, order_by: m.id)
+    Repo.update_all(from(m in Message, where: m.id == ^stuck.id), set: [status: "sending", attempts: 1])
+
+    assert %{resumed: 1, interrupted: 1} = Scheduler.recover()
+    done(c)
+    assert %{sent: 5, failed: 1} = Campaigns.stats(c.id)
+    assert Repo.get(Message, stuck.id).error == "Interrupted by a restart: it may or may not have been sent"
+    for _ <- 1..5, do: assert_receive({:sms, _, _})
+    refute_receive {:sms, _, _}, 100
+  end
+
+  test "scheduled campaigns start when due and not before" do
+    {list, _} = list_with(2)
+    at = DateTime.add(DateTime.utc_now(:second), 3600)
+    {:ok, c} = Campaigns.create(%{name: "Later", body: "Hi", list_id: list.id, scheduled_at: at, quiet_hours: false})
+    assert c.status == "scheduled"
+
+    Scheduler.run_due()
+    assert Campaigns.get(c.id).status == "scheduled"
+    refute_receive {:sms, _, _}, 50
+
+    Scheduler.run_due(DateTime.add(at, 1))
+    done(c)
+    assert %{sent: 2} = Campaigns.stats(c.id)
+  end
+
+  test "the estimate shows the real first recipient, the part count and the cost" do
+    Settings.put("price_micros", "8000")
+    {list, [first | _]} = list_with(10)
+    Audience.opt_out(first, "manual")
+    est = Campaigns.estimate("Hi {{first_name}} " <> String.duplicate("x", 160), list.id)
+    assert est.preview =~ "Hi Person2 "
+    assert %{segments: 2, encoding: :gsm7} = est.count
+    assert est.counts == %{total: 10, subscribed: 9, opted_out: 1}
+    assert est.cost_micros == 2 * 9 * 8000
+    assert %{counts: %{total: 0}, cost_micros: 0} = Campaigns.estimate("Hi", nil)
+  end
+
+  test "the list shows every campaign with its numbers; finished ones can be deleted" do
+    {list, _} = list_with(3)
+    {:ok, c} = Campaigns.launch(campaign(list))
+    draft = campaign(list, %{name: "Draft"})
+    assert {:error, "Pause or cancel" <> _} = Campaigns.delete(Campaigns.get(c.id))
+    done(c)
+    assert [%{campaign: %{name: "Draft"}, stats: %{total: 0}}, %{campaign: %{status: "completed"}, stats: %{sent: 3}}] = Campaigns.list()
+    assert :ok = Campaigns.delete(Campaigns.get(c.id))
+    assert :ok = Campaigns.delete(draft)
+    assert Campaigns.list() == []
+    assert Repo.aggregate(Message, :count) == 0
+    _ = Messaging
+  end
+end

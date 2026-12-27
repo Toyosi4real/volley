@@ -1,0 +1,106 @@
+defmodule Volley.MessagingTest do
+  use Volley.DataCase, async: false
+  import Volley.TestHelpers
+  alias Volley.{Audience, Messaging, Campaigns, Repo, Message, Settings}
+  alias Volley.Carrier.Fake
+
+  setup do
+    Fake.setup(self())
+    on_exit(&quiesce/0)
+    :ok
+  end
+
+  defp sent_campaign(n \\ 1) do
+    {list, contacts} = list_with(n)
+    c = campaign(list)
+    {:ok, c} = Campaigns.launch(c)
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    {c, contacts}
+  end
+
+  test "STOP unsubscribes, is answered once, and is credited to the campaign it answers" do
+    {c, [contact]} = sent_campaign()
+    assert_receive {:sms, %{to: "+14155550101", body: "Hi Person1"}, {:ok, _}}
+
+    {:ok, inbound} = Messaging.receive_inbound("+1 (415) 555-0101", " Stop. ")
+    assert inbound.campaign_id == c.id
+    assert_receive {:sms, %{to: "+14155550101", body: "You are unsubscribed" <> _, kind: "auto"}, _}
+
+    contact = Audience.get_contact(contact.id)
+    assert %{status: "opted_out", opt_out_source: source, unread: 1} = contact
+    assert source == "campaign:#{c.id}"
+    assert %{replied: 1, opted_out: 1} = Campaigns.stats(c.id)
+    assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "one more thing")
+    refute_receive {:sms, _, _}, 100
+  end
+
+  test "an opted-out contact is skipped by later campaigns and START brings them back" do
+    {list, [a, _b]} = list_with(2)
+    Messaging.receive_inbound(a.phone, "unsubscribe")
+    assert_receive {:sms, %{kind: "auto"}, _}
+
+    {:ok, c} = Campaigns.launch(campaign(list))
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    assert_receive {:sms, %{to: "+14155550102"}, _}
+    refute_receive {:sms, %{to: "+14155550101"}, _}, 100
+    assert %{skipped: 1} = Campaigns.stats(c.id)
+
+    Messaging.receive_inbound(a.phone, "START")
+    assert_receive {:sms, %{body: "You are subscribed again" <> _}, _}
+    assert Audience.get_contact(a.id).status == "subscribed"
+  end
+
+  test "HELP gets the help text and changes nothing; ordinary words do nothing automatic" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    Messaging.receive_inbound(c.phone, "help")
+    assert_receive {:sms, %{body: "Reply STOP to unsubscribe" <> _}, _}
+    Messaging.receive_inbound(c.phone, "please stop by on Friday")
+    refute_receive {:sms, _, _}, 100
+    assert %{status: "subscribed", unread: 2} = Audience.get_contact(c.id)
+  end
+
+  test "a text from an unknown number creates a contact and a conversation" do
+    assert {:ok, _} = Messaging.receive_inbound("2125550199", "Is this Northwind?")
+    assert [%{contact: %{phone: "+12125550199", unread: 1}, last: "Is this Northwind?", last_direction: "inbound"}] = Messaging.conversations()
+    assert Messaging.unread_count() == 1
+    contact = Audience.get_contact_by_phone("+12125550199")
+    Messaging.mark_read(contact.id)
+    assert Messaging.unread_count() == 0
+    assert {:error, "sender" <> _} = Messaging.receive_inbound("not-a-number", "hi")
+  end
+
+  test "a reply from the inbox is sent, priced and shown in the thread" do
+    Settings.put("price_micros", "10000")
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    Messaging.receive_inbound(c.phone, "Do you ship to Canada?")
+    {:ok, m} = Messaging.send_reply(c, "  Yes, we do!  ")
+    assert_receive {:sms, %{to: "+14155550150", body: "Yes, we do!", kind: "reply"}, _}
+    eventually(fn -> Repo.get(Message, m.id).status == "sent" end)
+    assert :ok = Messaging.record_status(m.id, "delivered", nil)
+    assert [%{direction: "inbound"}, %{direction: "outbound", status: "delivered", cost_micros: 10000}] = Messaging.thread(c.id)
+    assert {:error, "Write a message first."} = Messaging.send_reply(c, "   ")
+  end
+
+  test "receipts: delivered and failed are final, and a late or repeated receipt changes nothing" do
+    {c, _} = sent_campaign(2)
+    [m1, m2] = Repo.all(from m in Message, where: m.campaign_id == ^c.id, order_by: m.id)
+    assert :ok = Messaging.record_status(m1.id, "delivered", nil)
+    assert :ignored = Messaging.record_status(m1.id, "failed", "late")
+    assert :ok = Messaging.record_status(m2.id, "failed", "Landline")
+    assert :ignored = Messaging.record_status(m2.id, "delivered", nil)
+    assert :ignored = Messaging.record_status(999_999, "delivered", nil)
+    assert %{delivered: 1, failed: 1} = Campaigns.stats(c.id)
+    assert [{"Landline", 1}] = Campaigns.failure_reasons(c.id)
+  end
+
+  test "a direct reply is retried when the carrier is busy, then gives up with the reason" do
+    Fake.setup(self(), fn _ -> {:error, :transient, "503"} end)
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    {:ok, m} = Messaging.send_reply(c, "hello")
+    m = eventually(fn -> x = Repo.get(Message, m.id); x.status == "failed" && x end)
+    assert m.attempts == 4
+    assert m.error == "Gave up after 4 tries. Last answer: 503"
+    for _ <- 1..4, do: assert_receive({:sms, _, _})
+    refute_receive {:sms, _, _}, 50
+  end
+end

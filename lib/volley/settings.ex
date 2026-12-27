@@ -1,0 +1,72 @@
+defmodule Volley.Settings do
+  @moduledoc "Workspace settings, stored as rows of text and read with defaults."
+  import Ecto.Query
+  alias Volley.Repo
+
+  @defaults %{
+    "workspace" => "My workspace",
+    "sender_name" => "",
+    "default_country" => "US",
+    "default_timezone" => "America/New_York",
+    "quiet_start" => "540",
+    "quiet_end" => "1200",
+    "price_micros" => "8300",
+    "stop_reply" => "You are unsubscribed and will get no more messages from us. Reply START to rejoin.",
+    "start_reply" => "You are subscribed again. Reply STOP at any time to unsubscribe.",
+    "help_reply" => "Reply STOP to unsubscribe. Msg & data rates may apply."
+  }
+
+  def defaults, do: @defaults
+
+  def all do
+    stored = Repo.all(from s in "settings", select: {s.key, s.value}) |> Map.new()
+    Map.merge(@defaults, stored)
+  end
+
+  def get(key), do: Map.fetch!(all(), key)
+
+  def put(key, value) when is_map_key(@defaults, key) do
+    Repo.insert_all("settings", [%{key: key, value: to_string(value)}], on_conflict: {:replace, [:value]}, conflict_target: :key)
+    :ok
+  end
+
+  @doc "Checks and saves a map of settings. Returns `:ok` or `{:error, %{key => message}}`."
+  def update(params) do
+    params = Map.take(params, Map.keys(@defaults))
+    errors = Enum.reduce(params, %{}, fn {k, v}, acc -> case check(k, v) do :ok -> acc; {:error, m} -> Map.put(acc, k, m) end end)
+
+    errors =
+      with {s, ""} <- Integer.parse(Map.get(params, "quiet_start", "0")),
+           {e, ""} <- Integer.parse(Map.get(params, "quiet_end", "1440")),
+           true <- s >= e do
+        Map.put(errors, "quiet_end", "must be later than the start")
+      else
+        _ -> errors
+      end
+
+    if errors == %{} do
+      Enum.each(params, fn {k, v} -> put(k, String.trim(v)) end)
+      :ok
+    else
+      {:error, errors}
+    end
+  end
+
+  defp check("default_timezone", v), do: if(Volley.QuietHours.valid_zone?(v), do: :ok, else: {:error, "is not a known time zone, e.g. America/Chicago"})
+  defp check("default_country", v), do: if(v in Volley.Phone.countries(), do: :ok, else: {:error, "is not supported"})
+  defp check(k, v) when k in ["quiet_start", "quiet_end"], do: int(v, 0, 1440)
+  defp check("price_micros", v), do: int(v, 0, 1_000_000)
+  defp check("workspace", v), do: if(String.trim(v) == "", do: {:error, "is needed"}, else: :ok)
+  defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"], do: if(String.trim(v) == "", do: {:error, "is needed"}, else: :ok)
+  defp check(_, _), do: :ok
+
+  defp int(v, lo, hi) do
+    case Integer.parse(to_string(v)) do
+      {n, ""} when n >= lo and n <= hi -> :ok
+      _ -> {:error, "must be a whole number from #{lo} to #{hi}"}
+    end
+  end
+
+  def quiet_window(settings \\ all()), do: {String.to_integer(settings["quiet_start"]), String.to_integer(settings["quiet_end"])}
+  def price_micros(settings \\ all()), do: String.to_integer(settings["price_micros"])
+end

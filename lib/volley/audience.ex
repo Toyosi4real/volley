@@ -1,0 +1,275 @@
+defmodule Volley.Audience do
+  @moduledoc "Contacts, lists and CSV import."
+  import Ecto.Query
+  alias Volley.{Repo, Contact, Settings, Phone, Csv}
+  alias Volley.List, as: ContactList
+
+  # ---- lists ----
+
+  def lists do
+    Repo.all(
+      from l in ContactList,
+        left_join: m in "list_members", on: m.list_id == l.id,
+        left_join: c in Contact, on: c.id == m.contact_id,
+        group_by: l.id,
+        order_by: l.name,
+        select: %{
+          id: l.id,
+          name: l.name,
+          description: l.description,
+          inserted_at: l.inserted_at,
+          total: count(c.id),
+          subscribed: sum(fragment("CASE WHEN ? = 'subscribed' THEN 1 ELSE 0 END", c.status))
+        }
+    )
+    |> Enum.map(&%{&1 | subscribed: &1.subscribed || 0})
+  end
+
+  def get_list(id), do: Repo.get(ContactList, id)
+
+  def create_list(attrs), do: %ContactList{} |> ContactList.changeset(attrs) |> Repo.insert()
+
+  def delete_list(id) do
+    case Repo.get(ContactList, id) do
+      nil -> :ok
+      list -> Repo.delete(list); :ok
+    end
+  end
+
+  @doc "How many people on a list can and cannot be texted."
+  def list_counts(nil), do: %{total: 0, subscribed: 0, opted_out: 0}
+
+  def list_counts(list_id) do
+    rows =
+      Repo.all(
+        from c in Contact,
+          join: m in "list_members", on: m.contact_id == c.id,
+          where: m.list_id == ^list_id,
+          group_by: c.status,
+          select: {c.status, count()}
+      )
+      |> Map.new()
+
+    sub = Map.get(rows, "subscribed", 0)
+    out = Map.get(rows, "opted_out", 0)
+    %{total: sub + out, subscribed: sub, opted_out: out}
+  end
+
+  def sample_contact(list_id) do
+    Repo.one(
+      from c in Contact,
+        join: m in "list_members", on: m.contact_id == c.id,
+        where: m.list_id == ^list_id and c.status == "subscribed",
+        order_by: c.id,
+        limit: 1
+    )
+  end
+
+  def add_to_list(list_id, contact_ids) do
+    rows = Enum.map(contact_ids, &%{list_id: list_id, contact_id: &1})
+    rows |> Enum.chunk_every(400) |> Enum.each(&Repo.insert_all("list_members", &1, on_conflict: :nothing))
+    :ok
+  end
+
+  # ---- contacts ----
+
+  def get_contact(id), do: Repo.get(Contact, id)
+  def get_contact_by_phone(phone), do: Repo.get_by(Contact, phone: phone)
+
+  def contact_lists(contact_id) do
+    Repo.all(from l in ContactList, join: m in "list_members", on: m.list_id == l.id, where: m.contact_id == ^contact_id, order_by: l.name, select: l.name)
+  end
+
+  def count_contacts(opts \\ %{}), do: opts |> contacts_query() |> exclude(:order_by) |> Repo.aggregate(:count)
+
+  def contacts(opts \\ %{}) do
+    limit = Map.get(opts, :limit, 50)
+    offset = Map.get(opts, :offset, 0)
+    opts |> contacts_query() |> limit(^limit) |> offset(^offset) |> Repo.all()
+  end
+
+  defp contacts_query(opts) do
+    q = from c in Contact, order_by: [desc: c.id]
+
+    q =
+      case Map.get(opts, :list_id) do
+        nil -> q
+        id -> from c in q, join: m in "list_members", on: m.contact_id == c.id and m.list_id == ^id
+      end
+
+    q =
+      case Map.get(opts, :status) do
+        s when s in ["subscribed", "opted_out"] -> from c in q, where: c.status == ^s
+        _ -> q
+      end
+
+    case opts |> Map.get(:q, "") |> String.trim() do
+      "" ->
+        q
+
+      term ->
+        like = "%" <> String.replace(term, ~r/[%_\\]/, "") <> "%"
+        digits = String.replace(term, ~r/\D/, "")
+        phone_like = if digits == "", do: "\u0000", else: "%" <> digits <> "%"
+
+        from c in q,
+          where:
+            like(c.first_name, ^like) or like(c.last_name, ^like) or like(c.company, ^like) or like(c.email, ^like) or
+              like(c.phone, ^phone_like) or like(fragment("coalesce(?, '') || ' ' || coalesce(?, '')", c.first_name, c.last_name), ^like)
+    end
+  end
+
+  def status_counts do
+    rows = Repo.all(from c in Contact, group_by: c.status, select: {c.status, count()}) |> Map.new()
+    sub = Map.get(rows, "subscribed", 0)
+    out = Map.get(rows, "opted_out", 0)
+    %{all: sub + out, subscribed: sub, opted_out: out}
+  end
+
+  def create_contact(attrs, list_id \\ nil) do
+    country = Settings.get("default_country")
+
+    with {:ok, contact} <- %Contact{} |> Contact.changeset(attrs, country) |> Repo.insert() do
+      if list_id, do: add_to_list(list_id, [contact.id])
+      {:ok, contact}
+    end
+  end
+
+  def delete_contact(id) do
+    Repo.delete_all(from c in Contact, where: c.id == ^id)
+    :ok
+  end
+
+  @doc "Marks a contact as opted out. Nothing is sent to them again until they opt back in."
+  def opt_out(%Contact{} = contact, source) do
+    now = DateTime.utc_now(:second)
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status != "opted_out"), set: [status: "opted_out", opted_out_at: now, opt_out_source: source, updated_at: now])
+    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    n > 0
+  end
+
+  def opt_in(%Contact{} = contact) do
+    now = DateTime.utc_now(:second)
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status == "opted_out"), set: [status: "subscribed", opted_out_at: nil, opt_out_source: nil, updated_at: now])
+    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    n > 0
+  end
+
+  # ---- import ----
+
+  @doc """
+  Reads rows against a column mapping (`%{phone: 0, first_name: 1, ...}`) and
+  sorts them into what would happen, without writing anything.
+
+  Returns counts and the rows themselves: `new`, `existing` (already a
+  contact; added to the list and blanks filled in, never overwritten),
+  `duplicate` (the same number earlier in this file) and `invalid`.
+  """
+  def plan_import(rows, mapping, country \\ nil) do
+    country = country || Settings.get("default_country")
+    phone_col = Map.fetch!(mapping, :phone)
+
+    {entries, _seen} =
+      rows
+      |> Enum.with_index(2)
+      |> Enum.map_reduce(MapSet.new(), fn {row, line}, seen ->
+        raw = Enum.at(row, phone_col) || ""
+
+        case Phone.normalize(raw, country) do
+          {:ok, phone} ->
+            if MapSet.member?(seen, phone) do
+              {%{line: line, kind: :duplicate, phone: phone, raw: raw, why: "same number as an earlier row"}, seen}
+            else
+              {%{line: line, kind: :new, phone: phone, raw: raw, attrs: attrs(row, mapping)}, MapSet.put(seen, phone)}
+            end
+
+          {:error, why} ->
+            {%{line: line, kind: :invalid, phone: nil, raw: raw, why: why}, seen}
+        end
+      end)
+
+    phones = for %{kind: :new, phone: p} <- entries, do: p
+    known = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: {c.phone, c.status})) |> Map.new()
+
+    entries =
+      Enum.map(entries, fn
+        %{kind: :new, phone: p} = e when is_map_key(known, p) -> %{e | kind: :existing} |> Map.put(:opted_out, known[p] == "opted_out")
+        e -> e
+      end)
+
+    counts = Enum.frequencies_by(entries, & &1.kind)
+
+    %{
+      entries: entries,
+      new: Map.get(counts, :new, 0),
+      existing: Map.get(counts, :existing, 0),
+      duplicate: Map.get(counts, :duplicate, 0),
+      invalid: Map.get(counts, :invalid, 0),
+      opted_out: Enum.count(entries, &Map.get(&1, :opted_out, false))
+    }
+  end
+
+  defp attrs(row, mapping) do
+    get = fn key -> with i when is_integer(i) <- Map.get(mapping, key), v when is_binary(v) and v != "" <- Enum.at(row, i), do: String.slice(v, 0, 200), else: (_ -> nil) end
+
+    zone = get.(:timezone)
+
+    %{
+      first_name: get.(:first_name),
+      last_name: get.(:last_name),
+      email: get.(:email),
+      company: get.(:company),
+      timezone: if(zone && Volley.QuietHours.valid_zone?(zone), do: zone),
+      tags: (get.(:tags) || "") |> String.split(~r/[,;|]/, trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+    }
+  end
+
+  @doc "Carries out a plan from `plan_import/3`, adding everyone valid to `list_id` if given."
+  def run_import(plan, list_id \\ nil) do
+    now = DateTime.utc_now(:second)
+
+    Repo.transaction(fn ->
+      new = for %{kind: :new} = e <- plan.entries, do: Map.merge(e.attrs, %{phone: e.phone, status: "subscribed", fields: %{}, unread: 0, inserted_at: now, updated_at: now})
+      new |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Contact, &1, on_conflict: :nothing, conflict_target: :phone))
+
+      for %{kind: :existing} = e <- plan.entries do
+        a = e.attrs
+
+        Repo.update_all(
+          from(c in Contact, where: c.phone == ^e.phone,
+            update: [set: [
+              first_name: fragment("coalesce(nullif(?, ''), ?)", c.first_name, ^a.first_name),
+              last_name: fragment("coalesce(nullif(?, ''), ?)", c.last_name, ^a.last_name),
+              email: fragment("coalesce(nullif(?, ''), ?)", c.email, ^a.email),
+              company: fragment("coalesce(nullif(?, ''), ?)", c.company, ^a.company),
+              timezone: fragment("coalesce(?, ?)", c.timezone, ^a.timezone)
+            ]]),
+          []
+        )
+      end
+
+      if list_id do
+        phones = for %{kind: k, phone: p} <- plan.entries, k in [:new, :existing], do: p
+        ids = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: c.id))
+        add_to_list(list_id, ids)
+      end
+
+      :ok
+    end)
+
+    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
+  end
+
+  @doc "Parses CSV text into headers and rows."
+  def read_csv(data) do
+    with {:ok, rows} <- Csv.parse(data) do
+      case rows do
+        [] -> {:error, "the file is empty"}
+        [_only] -> {:error, "the file has a header row but no contacts under it"}
+        [headers | rest] when length(rest) > 200_000 -> {:error, "the file has #{length(rest)} rows; the limit is 200,000 (#{length(headers)} columns)"}
+        [headers | rest] -> {:ok, headers, rest}
+      end
+    end
+  end
+end

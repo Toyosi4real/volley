@@ -1,0 +1,204 @@
+defmodule Volley.PureTest do
+  use ExUnit.Case, async: true
+  alias Volley.{Segments, Phone, Template, Csv, QuietHours, TokenBucket, Keywords}
+
+  describe "segments" do
+    test "plain text is GSM-7: one part up to 160, then 153 a part" do
+      assert %{encoding: :gsm7, segments: 0} = Segments.count("")
+      assert %{encoding: :gsm7, segments: 1, remaining: 0} = Segments.count(String.duplicate("a", 160))
+      assert %{segments: 2, per_segment: 153} = Segments.count(String.duplicate("a", 161))
+      assert %{segments: 2, remaining: 0} = Segments.count(String.duplicate("a", 306))
+      assert %{segments: 3} = Segments.count(String.duplicate("a", 307))
+    end
+
+    test "GSM extension characters take two slots" do
+      assert %{encoding: :gsm7, units: 2} = Segments.count("€")
+      assert %{encoding: :gsm7, units: 6} = Segments.count("[ok]")
+      assert %{segments: 2} = Segments.count(String.duplicate("a", 159) <> "{")
+    end
+
+    test "accented letters in the GSM alphabet stay GSM" do
+      assert %{encoding: :gsm7, offenders: []} = Segments.count("Ça va? Größe: señor, è é ù ì ò Ø £ ¥")
+    end
+
+    test "one character outside the alphabet switches everything to UCS-2: 70, then 67" do
+      assert %{encoding: :ucs2, segments: 1, offenders: ["’"]} = Segments.count("Don’t miss it")
+      assert %{encoding: :ucs2, segments: 1} = Segments.count(String.duplicate("я", 70))
+      assert %{segments: 2, per_segment: 67} = Segments.count(String.duplicate("я", 71))
+      assert %{encoding: :ucs2, offenders: ["ç"]} = Segments.count("ç")
+    end
+
+    test "an emoji outside the basic plane counts as two units" do
+      assert %{encoding: :ucs2, units: 2} = Segments.count("👍")
+      assert %{segments: 2} = Segments.count(String.duplicate("👍", 36))
+      assert %{segments: 1} = Segments.count(String.duplicate("👍", 35))
+    end
+
+    test "simplify turns typographic characters into GSM ones" do
+      text = Segments.simplify("“Don’t” wait — 50% off…")
+      assert text == "\"Don't\" wait - 50% off..."
+      assert %{encoding: :gsm7} = Segments.count(text)
+    end
+  end
+
+  describe "phone" do
+    test "accepts the ways people write US numbers" do
+      for raw <- ["4155550123", "(415) 555-0123", "415.555.0123", "1 415 555 0123", "+1 415-555-0123", "0014155550123", " +14155550123 "] do
+        assert Phone.normalize(raw) == {:ok, "+14155550123"}, raw
+      end
+    end
+
+    test "says why a number is refused" do
+      assert {:error, "empty"} = Phone.normalize("")
+      assert {:error, "empty"} = Phone.normalize(nil)
+      assert {:error, "too short"} = Phone.normalize("555-0123")
+      assert {:error, "too long"} = Phone.normalize("415555012345")
+      assert {:error, "contains letters or symbols"} = Phone.normalize("call me")
+      assert {:error, "contains letters or symbols"} = Phone.normalize("415555O123")
+      assert {:error, "not a valid North American number"} = Phone.normalize("0155550123")
+      assert {:error, "not a valid North American number"} = Phone.normalize("4151550123")
+      assert {:error, "contains letters or symbols"} = Phone.normalize("+1415+5550123")
+    end
+
+    test "other countries: trunk zero dropped, international kept" do
+      assert Phone.normalize("07911 123456", "GB") == {:ok, "+447911123456"}
+      assert Phone.normalize("0803 123 4567", "NG") == {:ok, "+2348031234567"}
+      assert Phone.normalize("+44 7911 123456", "US") == {:ok, "+447911123456"}
+      assert {:error, _} = Phone.normalize("07911", "GB")
+      assert {:error, "unknown default country ZZ"} = Phone.normalize("12345678", "ZZ")
+    end
+
+    test "pretty" do
+      assert Phone.pretty("+14155550123") == "+1 (415) 555-0123"
+      assert Phone.pretty("+447911123456") == "+447911123456"
+    end
+  end
+
+  describe "template" do
+    test "fills fields, uses fallbacks, and closes the gaps blanks leave" do
+      assert Template.render("Hi {{first_name}}, welcome", %{"first_name" => "Ada"}) == "Hi Ada, welcome"
+      assert Template.render("Hi {{ first_name | there }}!", %{"first_name" => nil}) == "Hi there!"
+      assert Template.render("Hi {{first_name}}, welcome", %{}) == "Hi, welcome"
+      assert Template.render("{{first_name}} {{last_name}} from {{company|your team}}", %{"first_name" => "Ada", "last_name" => "", "company" => " "}) == "Ada from your team"
+    end
+
+    test "lists fields and spots ones with no fallback or written wrongly" do
+      body = "Hi {{first_name|there}}, {{company}} {{company}}"
+      assert Template.fields(body) == ["first_name", "company"]
+      assert Template.fields_without_fallback(body) == ["company"]
+      assert Template.malformed(body) == []
+      assert Template.malformed("Hi {first_name}") == ["{first_name}"]
+      assert Template.malformed("Hi {{first name}}") == ["{{first name}}"]
+      assert Template.malformed("Hi {{first_name") == ["{{first_name"]
+    end
+  end
+
+  describe "csv" do
+    test "quoted fields, doubled quotes, line breaks in quotes, CRLF and a BOM" do
+      data = "\uFEFFname,phone,note\r\n\"Okafor, Amara\",4155550123,\"said \"\"hi\"\"\"\r\n\"Two\nlines\",2125550144,\r\n\r\n"
+      assert {:ok, [["name", "phone", "note"], ["Okafor, Amara", "4155550123", "said \"hi\""], ["Two\nlines", "2125550144", ""]]} = Csv.parse(data)
+    end
+
+    test "semicolons and tabs are recognised from the header" do
+      assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("a;b\n1;2\n")
+      assert {:ok, [["a", "b"], ["1,5", "2"]]} = Csv.parse("a\tb\n1,5\t2")
+    end
+
+    test "an unclosed quote and non-text files are refused with a reason" do
+      assert {:error, "a quoted value opened on line 2 is never closed"} = Csv.parse("a,b\n\"oops,2\n")
+      assert {:error, "the file is not UTF-8" <> _} = Csv.parse(<<0xFF, 0xFE, 0x00, 0x41>>)
+    end
+
+    test "guesses which column is which" do
+      assert Csv.guess_mapping(["First Name", "Surname", "Mobile", "E-mail", "Company", "Timezone", "Tags"]) ==
+               %{first_name: 0, last_name: 1, phone: 2, email: 3, company: 4, timezone: 5, tags: 6}
+
+      assert Csv.guess_mapping(["name", "cell"]) == %{first_name: 0, phone: 1}
+      assert Csv.guess_mapping(["id", "created"]) == %{}
+    end
+  end
+
+  describe "quiet hours" do
+    @window {9 * 60, 20 * 60}
+
+    test "inside the window in the recipient's own time zone" do
+      # 15:00 UTC in January is 10:00 in New York and 07:00 in Los Angeles
+      now = ~U[2026-01-15 15:00:00Z]
+      assert QuietHours.check(now, "America/New_York", @window) == :ok
+      assert QuietHours.check(now, "America/Los_Angeles", @window) == {:wait, ~U[2026-01-15 17:00:00Z]}
+    end
+
+    test "after closing, waits for the next morning" do
+      assert QuietHours.check(~U[2026-01-16 02:30:00Z], "America/New_York", @window) == {:wait, ~U[2026-01-16 14:00:00Z]}
+    end
+
+    test "the boundaries: open at the start minute, closed at the end minute" do
+      assert QuietHours.check(~U[2026-01-15 14:00:00Z], "America/New_York", @window) == :ok
+      assert {:wait, _} = QuietHours.check(~U[2026-01-15 13:59:59Z], "America/New_York", @window)
+      assert {:wait, _} = QuietHours.check(~U[2026-01-16 01:00:00Z], "America/New_York", @window)
+      assert QuietHours.check(~U[2026-01-16 00:59:59Z], "America/New_York", @window) == :ok
+    end
+
+    test "follows daylight saving: 9am is an hour earlier in UTC in summer" do
+      assert QuietHours.check(~U[2026-07-15 12:00:00Z], "America/New_York", @window) == {:wait, ~U[2026-07-15 13:00:00Z]}
+      # the night the clocks go forward (8 March 2026): next opening is 09:00 EDT = 13:00 UTC
+      assert QuietHours.check(~U[2026-03-08 03:00:00Z], "America/New_York", @window) == {:wait, ~U[2026-03-08 13:00:00Z]}
+    end
+
+    test "zones and labels" do
+      assert QuietHours.valid_zone?("Africa/Lagos")
+      refute QuietHours.valid_zone?("Mars/Olympus")
+      refute QuietHours.valid_zone?(nil)
+      assert QuietHours.format_minutes(540) == "9am"
+      assert QuietHours.format_minutes(1230) == "8:30pm"
+      assert QuietHours.format_minutes(0) == "12am"
+    end
+  end
+
+  describe "token bucket" do
+    test "starts empty and fills at the rate" do
+      b = TokenBucket.new(10, 0)
+      assert {0, b} = TokenBucket.take(b, 5, 0)
+      assert {5, b} = TokenBucket.take(b, 5, 500)
+      assert {0, b} = TokenBucket.take(b, 5, 500)
+      assert TokenBucket.wait_ms(b) == 100
+      assert {1, _} = TokenBucket.take(b, 5, 600)
+    end
+
+    test "never saves up more than a second's worth" do
+      b = TokenBucket.new(10, 0)
+      assert {10, _} = TokenBucket.take(b, 100, 60_000)
+    end
+
+    test "over a long run the total is the rate times the time" do
+      {total, _} =
+        Enum.reduce(1..600, {0, TokenBucket.new(7, 0)}, fn i, {sum, b} ->
+          {n, b} = TokenBucket.take(b, 7, i * 100)
+          {sum + n, b}
+        end)
+
+      assert total == 420
+    end
+
+    test "fractional tokens carry over at slow rates" do
+      b = TokenBucket.new(1, 0)
+      {a, b} = TokenBucket.take(b, 1, 600)
+      {c, _} = TokenBucket.take(b, 1, 1000)
+      assert {a, c} == {0, 1}
+    end
+  end
+
+  describe "keywords" do
+    test "a keyword must be the whole message" do
+      assert Keywords.classify("STOP") == :stop
+      assert Keywords.classify(" stop. ") == :stop
+      assert Keywords.classify("Unsubscribe!") == :stop
+      assert Keywords.classify("opt out") == :stop
+      assert Keywords.classify("please stop by on Friday") == :none
+      assert Keywords.classify("stop texting me") == :none
+      assert Keywords.classify("START") == :start
+      assert Keywords.classify("Help") == :help
+      assert Keywords.classify("") == :none
+    end
+  end
+end

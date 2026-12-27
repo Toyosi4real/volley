@@ -1,0 +1,207 @@
+defmodule Volley.Campaigns do
+  @moduledoc "Creating, launching and following campaigns."
+  import Ecto.Query
+  alias Volley.{Repo, Campaign, Message, Contact, Settings, Template, Segments}
+  alias Volley.Campaigns.Runner
+
+  def get(id), do: Campaign |> Repo.get(id) |> Repo.preload(:list)
+
+  def list do
+    campaigns = Repo.all(from c in Campaign, order_by: [desc: c.id], preload: [:list])
+    stats = all_stats()
+    Enum.map(campaigns, &%{campaign: &1, stats: Map.get(stats, &1.id, empty_stats())})
+  end
+
+  def change(campaign \\ %Campaign{}, attrs \\ %{}), do: Campaign.changeset(campaign, attrs)
+
+  @doc "Saves a campaign as a draft, or as scheduled when `scheduled_at` is in the future."
+  def create(attrs) do
+    changeset = Campaign.changeset(%Campaign{}, attrs)
+
+    changeset =
+      case Ecto.Changeset.get_field(changeset, :scheduled_at) do
+        nil -> changeset
+        at -> if DateTime.compare(at, DateTime.utc_now()) == :gt, do: Ecto.Changeset.put_change(changeset, :status, "scheduled"), else: Ecto.Changeset.add_error(changeset, :scheduled_at, "is in the past")
+      end
+
+    with {:ok, c} <- Repo.insert(changeset) do
+      announce(c.id)
+      {:ok, c}
+    end
+  end
+
+  def delete(%Campaign{status: s} = c) when s in ["draft", "scheduled", "completed", "cancelled"] do
+    Repo.delete(c)
+    announce(c.id)
+    :ok
+  end
+
+  def delete(_), do: {:error, "Pause or cancel the campaign before deleting it."}
+
+  @doc """
+  Starts sending. Writes one queued message per person on the list (people
+  who have opted out get a skipped row instead, so the report accounts for
+  everyone), then starts the campaign's process.
+  """
+  def launch(%Campaign{status: s} = campaign) when s in ["draft", "scheduled"] do
+    cond do
+      campaign.list_id == nil ->
+        {:error, "The list this campaign was for has been deleted."}
+
+      Volley.Audience.list_counts(campaign.list_id).subscribed == 0 ->
+        {:error, "Nobody on this list can be texted: it is empty, or everyone has opted out."}
+
+      true ->
+        materialise(campaign)
+        campaign = campaign |> Ecto.Changeset.change(status: "running", started_at: now(), scheduled_at: nil) |> Repo.update!()
+        Runner.start(campaign.id)
+        announce(campaign.id)
+        {:ok, campaign}
+    end
+  end
+
+  def launch(_), do: {:error, "This campaign has already been started."}
+
+  defp materialise(campaign) do
+    now = now()
+
+    contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^campaign.list_id, order_by: c.id)
+
+    contacts
+    |> Enum.map(fn contact ->
+      body = Template.render(campaign.body, Template.values(contact))
+
+      {status, error} =
+        cond do
+          contact.status == "opted_out" -> {"skipped", "Opted out before the campaign started"}
+          body == "" -> {"skipped", "The message was empty for this contact"}
+          true -> {"queued", nil}
+        end
+
+      %{campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, inserted_at: now, updated_at: now}
+    end)
+    |> Enum.chunk_every(300)
+    |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))
+  end
+
+  def pause(%Campaign{status: "running"} = c) do
+    c = c |> Ecto.Changeset.change(status: "paused") |> Repo.update!()
+    Runner.stop(c.id)
+    announce(c.id)
+    {:ok, c}
+  end
+
+  def pause(_), do: {:error, "Only a running campaign can be paused."}
+
+  def resume(%Campaign{status: "paused"} = c) do
+    c = c |> Ecto.Changeset.change(status: "running") |> Repo.update!()
+    Runner.start(c.id)
+    announce(c.id)
+    {:ok, c}
+  end
+
+  def resume(_), do: {:error, "Only a paused campaign can be resumed."}
+
+  @doc "Stops for good. Messages not yet handed to the carrier are never sent; ones already sent cannot be recalled."
+  def cancel(%Campaign{status: s} = c) when s in ["running", "paused", "scheduled", "draft"] do
+    c = c |> Ecto.Changeset.change(status: "cancelled", finished_at: now(), scheduled_at: nil) |> Repo.update!()
+    Runner.stop(c.id)
+    Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), set: [status: "cancelled", updated_at: now()])
+    announce(c.id)
+    {:ok, c}
+  end
+
+  def cancel(_), do: {:error, "This campaign has already finished."}
+
+  def complete(id) do
+    {n, _} = Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status == "running"), set: [status: "completed", finished_at: now()])
+    if n > 0, do: announce(id)
+    :ok
+  end
+
+  def set_rate(%Campaign{} = c, rate) when is_integer(rate) and rate in 1..100 do
+    c = c |> Ecto.Changeset.change(rate_per_second: rate) |> Repo.update!()
+    announce(c.id)
+    {:ok, c}
+  end
+
+  # ---- reporting ----
+
+  def empty_stats, do: %{total: 0, queued: 0, sending: 0, sent: 0, delivered: 0, failed: 0, skipped: 0, cancelled: 0, replied: 0, opted_out: 0, segments: 0, cost_micros: 0, handed: 0, done: 0}
+
+  def stats(id), do: Map.get(all_stats(id), id, empty_stats())
+
+  defp all_stats(id \\ nil) do
+    q =
+      from m in Message,
+        where: m.kind == "campaign",
+        group_by: [m.campaign_id, m.status],
+        select: {m.campaign_id, m.status, count(), sum(fragment("CASE WHEN ? IS NOT NULL THEN 1 ELSE 0 END", m.replied_at)), sum(fragment("CASE WHEN ? IS NOT NULL THEN ? ELSE 0 END", m.sent_at, m.segments)), sum(m.cost_micros)}
+
+    q = if id, do: from(m in q, where: m.campaign_id == ^id), else: q
+
+    opted =
+      Repo.all(from c in Contact, where: like(c.opt_out_source, "campaign:%") and c.status == "opted_out", group_by: c.opt_out_source, select: {c.opt_out_source, count()})
+      |> Map.new(fn {"campaign:" <> cid, n} -> {String.to_integer(cid), n} end)
+
+    q
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {cid, status, n, replied, segments, cost}, acc ->
+      s = Map.get(acc, cid, empty_stats())
+      s = s |> Map.update!(String.to_existing_atom(status), &(&1 + n)) |> Map.update!(:total, &(&1 + n)) |> Map.update!(:replied, &(&1 + (replied || 0))) |> Map.update!(:segments, &(&1 + (segments || 0))) |> Map.update!(:cost_micros, &(&1 + (cost || 0)))
+      Map.put(acc, cid, s)
+    end)
+    |> Map.new(fn {cid, s} ->
+      handed = s.sent + s.delivered + s.failed
+      {cid, %{s | handed: handed, done: handed + s.skipped + s.cancelled, opted_out: Map.get(opted, cid, 0)}}
+    end)
+  end
+
+  @doc "Queued messages held back for their recipient's sending hours, and when the first of them opens."
+  def waiting(id) do
+    now = now()
+    Repo.one(from m in Message, where: m.campaign_id == ^id and m.status == "queued" and m.not_before > ^DateTime.add(now, 90), select: {count(), min(m.not_before)})
+  end
+
+  def failure_reasons(id) do
+    Repo.all(from m in Message, where: m.campaign_id == ^id and m.status == "failed", group_by: m.error, order_by: [desc: count()], select: {m.error, count()}, limit: 8)
+  end
+
+  def recipients(id, opts \\ %{}) do
+    q = from m in Message, where: m.campaign_id == ^id and m.kind == "campaign", join: c in assoc(m, :contact), preload: [contact: c], order_by: [desc: m.updated_at, desc: m.id], limit: ^Map.get(opts, :limit, 50), offset: ^Map.get(opts, :offset, 0)
+
+    q =
+      case Map.get(opts, :status) do
+        "replied" -> from m in q, where: not is_nil(m.replied_at)
+        "queued" -> from m in q, where: m.status in ["queued", "sending"]
+        s when s in ["sent", "delivered", "failed", "skipped", "cancelled"] -> from m in q, where: m.status == ^s
+        _ -> q
+      end
+
+    Repo.all(q)
+  end
+
+  @doc "Messages handed to the carrier in each of the last `seconds` seconds, oldest first."
+  def throughput(id, seconds \\ 60) do
+    now = now()
+    from = DateTime.add(now, -(seconds - 1))
+    rows = Repo.all(from m in Message, where: m.campaign_id == ^id and m.sent_at >= ^from, group_by: m.sent_at, select: {m.sent_at, count()}) |> Map.new(fn {t, n} -> {DateTime.to_unix(t), n} end)
+    start = DateTime.to_unix(from)
+    for t <- start..(start + seconds - 1), do: Map.get(rows, t, 0)
+  end
+
+  @doc "What a campaign would cost and how it would be sent, before it exists."
+  def estimate(body, list_id, settings \\ Settings.all()) do
+    counts = Volley.Audience.list_counts(list_id)
+    sample = list_id && Volley.Audience.sample_contact(list_id)
+    values = if sample, do: Template.values(sample), else: %{"first_name" => "Alex", "last_name" => "Morgan", "full_name" => "Alex Morgan", "company" => "Acme Co"}
+    preview = Template.render(body || "", values)
+    count = Segments.count(preview)
+    price = Settings.price_micros(settings)
+    %{counts: counts, preview: preview, count: count, sample: sample, cost_micros: count.segments * counts.subscribed * price, price_micros: price}
+  end
+
+  def announce(id), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:campaign, id})
+
+  defp now, do: DateTime.utc_now(:second)
+end

@@ -1,0 +1,388 @@
+defmodule VolleyWeb.ContactLive do
+  use VolleyWeb, :live_view
+  alias Volley.{Audience, Csv}
+
+  @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags"]
+
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "audience")
+
+    {:ok,
+     socket
+     |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, reload_pending: false, ask_list: nil)
+     |> assign(import: nil, fields: @fields)
+     |> allow_upload(:csv, accept: ~w(.csv .txt), max_entries: 1, max_file_size: 25_000_000, auto_upload: true)
+     |> load()}
+  end
+
+  def handle_info(:reload, socket), do: {:noreply, socket |> assign(reload_pending: false) |> load()}
+  def handle_info(_, socket), do: {:noreply, VolleyWeb.Nav.soon(socket, 400)}
+
+  # ---- browsing ----
+
+  def handle_event("search", %{"q" => q}, socket), do: {:noreply, socket |> assign(q: q, limit: 50) |> load()}
+  def handle_event("status", %{"s" => s}, socket), do: {:noreply, socket |> assign(status: s, limit: 50) |> load()}
+
+  def handle_event("pick-list", %{"id" => id}, socket) do
+    list_id = case Integer.parse(id) do {n, ""} -> n; _ -> nil end
+    {:noreply, socket |> assign(list_id: list_id, limit: 50) |> load()}
+  end
+
+  def handle_event("more", _, socket), do: {:noreply, socket |> assign(limit: socket.assigns.limit + 100) |> load()}
+  def handle_event("open", %{"modal" => "import"}, socket), do: {:noreply, assign(socket, modal: "import", import: new_import(socket))}
+  def handle_event("open", %{"modal" => m}, socket), do: {:noreply, assign(socket, modal: m, form_errors: %{})}
+  def handle_event("close", _, socket), do: {:noreply, assign(socket, modal: nil, selected: nil, ask_list: nil, import: nil)}
+
+  def handle_event("select", %{"id" => id}, socket) do
+    case Audience.get_contact(String.to_integer(id)) do
+      nil -> {:noreply, load(socket)}
+      c -> {:noreply, assign(socket, selected: %{contact: c, lists: Audience.contact_lists(c.id)}, modal: "contact")}
+    end
+  end
+
+  def handle_event("add", %{"contact" => params}, socket) do
+    params = Map.update(params, "tags", [], fn t -> t |> String.split(",", trim: true) |> Enum.map(&String.trim/1) end)
+    params = if params["timezone"] in [nil, ""], do: Map.delete(params, "timezone"), else: params
+
+    case Audience.create_contact(params, socket.assigns.list_id) do
+      {:ok, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} added.") |> load()}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs))}
+    end
+  end
+
+  def handle_event("new-list", %{"list" => params}, socket) do
+    case Audience.create_list(params) do
+      {:ok, list} -> {:noreply, socket |> assign(modal: nil, list_id: list.id) |> put_flash(:info, "List created. Import contacts into it, or add them one by one.") |> load()}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs))}
+    end
+  end
+
+  def handle_event("ask-delete-list", _, socket), do: {:noreply, assign(socket, ask_list: socket.assigns.list_id)}
+
+  def handle_event("delete-list", _, socket) do
+    Audience.delete_list(socket.assigns.ask_list)
+    {:noreply, socket |> assign(ask_list: nil, list_id: nil) |> put_flash(:info, "List deleted. Its contacts were kept.") |> load()}
+  end
+
+  def handle_event("opt-out", _, socket) do
+    Audience.opt_out(socket.assigns.selected.contact, "manual")
+    {:noreply, socket |> assign(modal: nil, selected: nil) |> put_flash(:info, "Marked as opted out. They will not be texted again.") |> load()}
+  end
+
+  def handle_event("delete-contact", _, socket) do
+    Audience.delete_contact(socket.assigns.selected.contact.id)
+    {:noreply, socket |> assign(modal: nil, selected: nil) |> put_flash(:info, "Contact deleted.") |> load()}
+  end
+
+  # ---- import ----
+
+  def handle_event("upload-change", params, socket) do
+    {:noreply, assign(socket, import: %{socket.assigns.import | pasted: params["pasted"] || "", error: nil})}
+  end
+
+  def handle_event("read", params, socket) do
+    pasted = String.trim(params["pasted"] || socket.assigns.import.pasted)
+
+    data =
+      case uploaded_entries(socket, :csv) do
+        {[_ | _], _} -> consume_uploaded_entries(socket, :csv, fn %{path: path}, _ -> {:ok, File.read!(path)} end) |> List.first()
+        _ -> if pasted != "", do: pasted
+      end
+
+    imp = socket.assigns.import
+
+    case data && Audience.read_csv(data) do
+      nil ->
+        {:noreply, assign(socket, import: %{imp | error: "Choose a file or paste some rows first."})}
+
+      {:error, why} ->
+        {:noreply, assign(socket, import: %{imp | error: "That file could not be read: #{why}."})}
+
+      {:ok, headers, rows} ->
+        mapping = Csv.guess_mapping(headers)
+        {:noreply, assign(socket, import: %{imp | step: :map, headers: headers, rows: rows, mapping: mapping, error: nil})}
+    end
+  end
+
+  def handle_event("map", %{"m" => m} = params, socket) do
+    imp = socket.assigns.import
+    mapping = for {field, idx} <- m, idx != "", into: %{}, do: {String.to_existing_atom(field), String.to_integer(idx)}
+    {:noreply, assign(socket, import: %{imp | mapping: mapping, target: params["target"] || imp.target, new_list: params["new_list"] || imp.new_list, error: nil})}
+  end
+
+  def handle_event("review", _, socket) do
+    imp = socket.assigns.import
+    used = Map.values(imp.mapping)
+
+    cond do
+      not Map.has_key?(imp.mapping, :phone) -> {:noreply, assign(socket, import: %{imp | error: "Say which column holds the phone number."})}
+      length(used) != length(Enum.uniq(used)) -> {:noreply, assign(socket, import: %{imp | error: "The same column is used for two fields."})}
+      imp.target == "new" and String.trim(imp.new_list) == "" -> {:noreply, assign(socket, import: %{imp | error: "Give the new list a name."})}
+      true -> {:noreply, assign(socket, import: %{imp | step: :review, plan: Audience.plan_import(imp.rows, imp.mapping), error: nil})}
+    end
+  end
+
+  def handle_event("back", _, socket) do
+    imp = socket.assigns.import
+    {:noreply, assign(socket, import: %{imp | step: if(imp.step == :review, do: :map, else: :upload), error: nil})}
+  end
+
+  def handle_event("import", _, socket) do
+    imp = socket.assigns.import
+
+    list =
+      case imp.target do
+        "none" -> {:ok, nil}
+        "new" -> with {:ok, l} <- Audience.create_list(%{name: imp.new_list}), do: {:ok, l.id}
+        id -> {:ok, String.to_integer(id)}
+      end
+
+    case list do
+      {:ok, list_id} ->
+        result = Audience.run_import(imp.plan, list_id)
+        {:noreply, socket |> assign(import: %{imp | step: :done, result: result}, list_id: list_id || socket.assigns.list_id) |> load()}
+
+      {:error, cs} ->
+        {:noreply, assign(socket, import: %{imp | step: :map, error: "The list name #{errs(cs)["name"]}."})}
+    end
+  end
+
+  defp new_import(socket) do
+    target = if socket.assigns.list_id, do: to_string(socket.assigns.list_id), else: "new"
+    %{step: :upload, headers: [], rows: [], mapping: %{}, plan: nil, target: target, new_list: "", result: nil, error: nil, pasted: ""}
+  end
+
+  defp errs(cs), do: Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
+
+  defp load(socket) do
+    a = socket.assigns
+    opts = %{q: a.q, status: a.status, list_id: a.list_id}
+    lists = Audience.lists()
+    list_id = if a.list_id && Enum.any?(lists, &(&1.id == a.list_id)), do: a.list_id
+    opts = %{opts | list_id: list_id}
+
+    assign(socket, list_id: list_id, lists: lists, counts: Audience.status_counts(), contacts: Audience.contacts(Map.put(opts, :limit, a.limit)), total: Audience.count_contacts(opts))
+  end
+
+  defp upload_error(:too_large), do: "That file is larger than 25 MB."
+  defp upload_error(:not_accepted), do: "Choose a .csv file."
+  defp upload_error(:too_many_files), do: "Choose one file at a time."
+  defp upload_error(_), do: "That file could not be uploaded."
+
+  def render(assigns) do
+    assigns = assign(assigns, current: Enum.find(assigns.lists, &(&1.id == assigns.list_id)))
+
+    ~H"""
+    <Layouts.app flash={@flash} active={:contacts} unread={@unread} workspace={@workspace}>
+      <header class="page-head">
+        <div>
+          <h1>Contacts</h1>
+          <p>{num(@counts.subscribed)} can be texted · {num(@counts.opted_out)} opted out</p>
+        </div>
+        <div class="actions">
+          <button class="btn" phx-click="open" phx-value-modal="add"><.icon name="plus" />Add contact</button>
+          <button class="btn primary" phx-click="open" phx-value-modal="import"><.icon name="upload" />Import CSV</button>
+        </div>
+      </header>
+
+      <div class="split">
+        <aside class="lists">
+          <h2>Lists</h2>
+          <button class={["list-item", @list_id == nil && "on"]} phx-click="pick-list" phx-value-id="">
+            <span>All contacts</span><b>{num(@counts.all)}</b>
+          </button>
+          <button :for={l <- @lists} class={["list-item", @list_id == l.id && "on"]} phx-click="pick-list" phx-value-id={l.id} title={l.description}>
+            <span>{l.name}</span><b>{num(l.total)}</b>
+          </button>
+          <button class="list-new" phx-click="open" phx-value-modal="list"><.icon name="plus" />New list</button>
+        </aside>
+
+        <section class="card">
+          <div class="toolbar">
+            <form id="contact-search" phx-change="search" phx-submit="search" class="search">
+              <.icon name="search" />
+              <input type="search" name="q" value={@q} placeholder="Search name, company or number" phx-debounce="200" aria-label="Search contacts" />
+            </form>
+            <div class="seg small" role="tablist">
+              <button :for={{k, label} <- [{"all", "All"}, {"subscribed", "Subscribed"}, {"opted_out", "Opted out"}]} type="button" class={@status == k && "on"} phx-click="status" phx-value-s={k}>{label}</button>
+            </div>
+            <div class="toolbar-end" :if={@current}>
+              <.link navigate={~p"/campaigns/new?list=#{@current.id}"} class="btn small"><.icon name="campaigns" />Send to this list</.link>
+              <button class="icon-btn" phx-click="ask-delete-list" aria-label="Delete this list" title="Delete this list"><.icon name="trash" /></button>
+            </div>
+          </div>
+
+          <table class="table" :if={@contacts != []}>
+            <thead><tr><th>Name</th><th>Phone</th><th>Company</th><th>Tags</th><th>Status</th><th>Added</th></tr></thead>
+            <tbody>
+              <tr :for={c <- @contacts} id={"c-#{c.id}"} class="clickable" phx-click="select" phx-value-id={c.id}>
+                <td><span class="who"><span class="avatar">{initials(c)}</span><span class="strong">{Volley.Contact.name(c) || "No name"}</span></span></td>
+                <td class="mono">{Volley.Phone.pretty(c.phone)}</td>
+                <td class="muted">{c.company}</td>
+                <td><span :for={t <- Enum.take(c.tags, 3)} class="tag">{t}</span></td>
+                <td><.pill status={c.status} /></td>
+                <td class="muted nowrap">{ago(c.inserted_at)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="more" :if={@contacts != []}>
+            <span class="muted">Showing {num(length(@contacts))} of {num(@total)}</span>
+            <button :if={length(@contacts) < @total} class="btn" phx-click="more">Show more</button>
+          </div>
+          <.empty :if={@contacts == [] and @counts.all == 0} icon="contacts" title="No contacts yet" body="Import a CSV from your CRM or spreadsheet. Volley checks every number and tells you which it cannot text before anything is saved.">
+            <button class="btn primary" phx-click="open" phx-value-modal="import">Import CSV</button>
+          </.empty>
+          <.empty :if={@contacts == [] and @counts.all > 0} icon="search" title="No contacts match" body={if @q != "", do: "Nothing matches “#{@q}” here.", else: "This view is empty."} />
+        </section>
+      </div>
+
+      <.modal :if={@modal == "add"} id="add" title="Add a contact" sub={@current && "They will be added to #{@current.name}."} on_close={JS.push("close")}>
+        <form id="add-form" phx-submit="add" class="form" autocomplete="off">
+          <label class="field"><span>Phone number</span><input type="tel" name="contact[phone]" placeholder="(415) 555-0123" required class={@form_errors["phone"] && "bad"} phx-mounted={JS.focus()} /><em :if={@form_errors["phone"]}>That {@form_errors["phone"]}.</em></label>
+          <div class="field-row">
+            <label class="field"><span>First name</span><input type="text" name="contact[first_name]" maxlength="80" /></label>
+            <label class="field"><span>Last name</span><input type="text" name="contact[last_name]" maxlength="80" /></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span>Company</span><input type="text" name="contact[company]" /></label>
+            <label class="field"><span>Time zone</span><input type="text" name="contact[timezone]" placeholder={@zone} class={@form_errors["timezone"] && "bad"} /><em :if={@form_errors["timezone"]}>That {@form_errors["timezone"]}, e.g. America/Chicago.</em></label>
+          </div>
+          <label class="field"><span>Tags, separated by commas</span><input type="text" name="contact[tags]" placeholder="vip, in-store" /></label>
+        </form>
+        <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="add-form" type="submit">Add contact</button></:footer>
+      </.modal>
+
+      <.modal :if={@modal == "list"} id="list" title="New list" sub="A list is the audience of a campaign." on_close={JS.push("close")}>
+        <form id="list-form" phx-submit="new-list" class="form" autocomplete="off">
+          <label class="field"><span>Name</span><input type="text" name="list[name]" maxlength="80" required class={@form_errors["name"] && "bad"} phx-mounted={JS.focus()} /><em :if={@form_errors["name"]}>That name {@form_errors["name"]}.</em></label>
+          <label class="field"><span>Description</span><input type="text" name="list[description]" maxlength="160" placeholder="Where these contacts came from and what they agreed to" /></label>
+        </form>
+        <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="list-form" type="submit">Create list</button></:footer>
+      </.modal>
+
+      <.modal :if={@ask_list} id="ask-list" title={"Delete “#{@current && @current.name}”?"} on_close={JS.push("close")}>
+        <p>The list is removed. Its {num((@current && @current.total) || 0)} contacts stay in All contacts, and past campaign reports are kept.</p>
+        <:footer><button class="btn" phx-click="close">Keep it</button><button class="btn danger solid" phx-click="delete-list">Delete list</button></:footer>
+      </.modal>
+
+      <.modal :if={@modal == "contact" and @selected} id="contact" title={contact_name(@selected.contact)} sub={Volley.Phone.pretty(@selected.contact.phone)} on_close={JS.push("close")}>
+        <dl class="facts tall">
+          <div><dt>Status</dt><dd><.pill status={@selected.contact.status} /></dd></div>
+          <div :if={@selected.contact.status == "opted_out"}><dt>Opted out</dt><dd>{at(@selected.contact.opted_out_at, @zone)} · {case @selected.contact.opt_out_source do
+            "campaign:" <> _ -> "replied STOP to a campaign"
+            "keyword" -> "texted STOP"
+            _ -> "marked by hand"
+          end}</dd></div>
+          <div><dt>Company</dt><dd>{@selected.contact.company || "–"}</dd></div>
+          <div><dt>Email</dt><dd>{@selected.contact.email || "–"}</dd></div>
+          <div><dt>Time zone</dt><dd>{@selected.contact.timezone || "#{@zone} (workspace default)"}</dd></div>
+          <div><dt>Lists</dt><dd>{if @selected.lists == [], do: "None", else: Enum.join(@selected.lists, ", ")}</dd></div>
+          <div><dt>Tags</dt><dd><span :for={t <- @selected.contact.tags} class="tag">{t}</span>{if @selected.contact.tags == [], do: "–"}</dd></div>
+        </dl>
+        <p :if={@selected.contact.status == "opted_out"} class="hint">Only they can undo this, by texting START to your number.</p>
+        <:footer>
+          <button class="btn danger" phx-click="delete-contact">Delete</button>
+          <span class="grow"></span>
+          <.link :if={@selected.contact.last_inbound_at} navigate={~p"/inbox/#{@selected.contact.id}"} class="btn">Open conversation</.link>
+          <button :if={@selected.contact.status == "subscribed"} class="btn" phx-click="opt-out"><.icon name="ban" />Mark as opted out</button>
+        </:footer>
+      </.modal>
+
+      <.modal :if={@modal == "import" and @import} id="import" wide title="Import contacts" sub={case @import.step do
+        :upload -> "Step 1 of 3 · Choose a file"
+        :map -> "Step 2 of 3 · Match the columns"
+        :review -> "Step 3 of 3 · Check before saving"
+        :done -> "Finished"
+      end} on_close={JS.push("close")}>
+        <form :if={@import.step == :upload} id="import-upload" phx-change="upload-change" phx-submit="read" class="form">
+          <label class="drop" phx-drop-target={@uploads.csv.ref}>
+            <.live_file_input upload={@uploads.csv} class="sr" />
+            <.icon name="file" />
+            <strong :if={@uploads.csv.entries == []}>Drop a CSV here, or click to choose</strong>
+            <strong :for={e <- @uploads.csv.entries}>{e.client_name} <small>{Float.round(e.client_size / 1024, 1)} KB{if e.progress < 100, do: " · #{e.progress}%"}</small></strong>
+            <span>One row per person with a header row. It needs a phone number column; names, company, time zone and tags are optional.</span>
+          </label>
+          <p :for={err <- Enum.flat_map(@uploads.csv.entries, &upload_errors(@uploads.csv, &1))} class="form-error">{upload_error(err)}</p>
+          <p :for={err <- upload_errors(@uploads.csv)} class="form-error">{upload_error(err)}</p>
+          <label class="field paste">
+            <span>Or paste rows from a spreadsheet, header row first</span>
+            <textarea name="pasted" rows="4" phx-debounce="300" placeholder={"first name,last name,phone\nAmara,Okafor,(415) 555-0123"}>{@import.pasted}</textarea>
+          </label>
+          <p :if={@import.error} class="form-error">{@import.error}</p>
+        </form>
+
+        <form :if={@import.step == :map} id="import-map" phx-change="map" phx-submit="review" class="form">
+          <p class="hint">{num(length(@import.rows))} rows found. Volley guessed the columns from their headers; change any that are wrong.</p>
+          <div class="map-grid">
+            <label :for={{field, label} <- @fields} class="field">
+              <span>{label}{if field == :phone, do: " (needed)"}</span>
+              <select name={"m[#{field}]"}>
+                <option value="">{if field == :phone, do: "Choose a column…", else: "Not in this file"}</option>
+                <option :for={{h, i} <- Enum.with_index(@import.headers)} value={i} selected={@import.mapping[field] == i}>{if h == "", do: "Column #{i + 1}", else: h}</option>
+              </select>
+              <small class="sample">{case @import.mapping[field] do
+                nil -> " "
+                i -> @import.rows |> Enum.take(3) |> Enum.map(&Enum.at(&1, i)) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
+              end}</small>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Add them to</span>
+              <select name="target">
+                <option value="new" selected={@import.target == "new"}>A new list…</option>
+                <option :for={l <- @lists} value={l.id} selected={@import.target == to_string(l.id)}>{l.name}</option>
+                <option value="none" selected={@import.target == "none"}>No list, just contacts</option>
+              </select>
+            </label>
+            <label class="field" :if={@import.target == "new"}>
+              <span>New list name</span>
+              <input type="text" name="new_list" value={@import.new_list} maxlength="80" placeholder="March trade show leads" phx-debounce="200" />
+            </label>
+          </div>
+          <p :if={@import.error} class="form-error">{@import.error}</p>
+        </form>
+
+        <div :if={@import.step == :review} class="review">
+          <div class="review-tiles">
+            <div class="ok"><strong>{num(@import.plan.new)}</strong><span>new contacts</span></div>
+            <div><strong>{num(@import.plan.existing)}</strong><span>already contacts</span></div>
+            <div class={@import.plan.duplicate > 0 && "warn"}><strong>{num(@import.plan.duplicate)}</strong><span>repeated in the file</span></div>
+            <div class={@import.plan.invalid > 0 && "bad"}><strong>{num(@import.plan.invalid)}</strong><span>cannot be texted</span></div>
+          </div>
+          <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
+          <div :if={@import.plan.invalid + @import.plan.duplicate > 0} class="problem-rows">
+            <h3>Rows that will be left out</h3>
+            <table class="table tight">
+              <thead><tr><th>Row</th><th>Value</th><th>Why</th></tr></thead>
+              <tbody>
+                <tr :for={e <- @import.plan.entries |> Enum.filter(&(&1.kind in [:invalid, :duplicate])) |> Enum.take(8)}>
+                  <td class="num">{e.line}</td><td class="mono">{if e.raw == "", do: "(blank)", else: e.raw}</td><td>{String.capitalize(e.why)}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p :if={@import.plan.invalid + @import.plan.duplicate > 8} class="muted">and {num(@import.plan.invalid + @import.plan.duplicate - 8)} more.</p>
+          </div>
+          <p class="consent"><.icon name="shield" />Only import people who agreed to get texts from you. Texting people without their consent is against the law in most countries.</p>
+        </div>
+
+        <div :if={@import.step == :done} class="done">
+          <div class="done-icon"><.icon name="check" /></div>
+          <h3>{num(@import.result.added)} contacts added</h3>
+          <p>{num(@import.result.updated)} already in your contacts · {num(@import.result.skipped)} rows left out</p>
+        </div>
+
+        <:footer>
+          <button :if={@import.step in [:map, :review]} class="btn" phx-click="back">Back</button>
+          <span class="grow"></span>
+          <button :if={@import.step != :done} class="btn" phx-click="close">Cancel</button>
+          <button :if={@import.step == :upload} class="btn primary" form="import-upload" type="submit">Continue</button>
+          <button :if={@import.step == :map} class="btn primary" form="import-map" type="submit">Check the rows</button>
+          <button :if={@import.step == :review} class="btn primary" phx-click="import" disabled={@import.plan.new + @import.plan.existing == 0} phx-disable-with="Importing…">Import {num(@import.plan.new + @import.plan.existing)} contacts</button>
+          <button :if={@import.step == :done} class="btn primary" phx-click="close">Done</button>
+        </:footer>
+      </.modal>
+    </Layouts.app>
+    """
+  end
+end

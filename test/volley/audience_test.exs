@@ -1,0 +1,95 @@
+defmodule Volley.AudienceTest do
+  use Volley.DataCase, async: false
+  alias Volley.Audience
+
+  @csv """
+  First Name,Last Name,Mobile,Company,Timezone,Tags
+  Amara,Okafor,(415) 555-0101,Harbor Coffee,America/Los_Angeles,"vip, in-store"
+  Liam,Nguyen,415-555-0102,,Mars/Olympus,
+  Dup,Licate,+1 415 555 0101,,,
+  Bad,Number,555-0103,,,
+  ,,not a phone,,,
+  Sofia,Martinez,2125550104,,,
+  """
+
+  test "a CSV is read, mapped and sorted into new, duplicate and invalid before anything is written" do
+    {:ok, headers, rows} = Audience.read_csv(@csv)
+    mapping = Volley.Csv.guess_mapping(headers)
+    plan = Audience.plan_import(rows, mapping)
+
+    assert %{new: 3, existing: 0, duplicate: 1, invalid: 2} = plan
+    assert Audience.count_contacts() == 0
+    assert [%{line: 5, why: "too short"}, %{line: 6, why: "contains letters or symbols"}] = Enum.filter(plan.entries, &(&1.kind == :invalid))
+    assert [%{line: 4, phone: "+14155550101"}] = Enum.filter(plan.entries, &(&1.kind == :duplicate))
+  end
+
+  test "importing adds contacts to the list, keeps tags and valid time zones, and drops a bad zone" do
+    {:ok, list} = Audience.create_list(%{name: "Imported"})
+    {:ok, headers, rows} = Audience.read_csv(@csv)
+    result = rows |> Audience.plan_import(Volley.Csv.guess_mapping(headers)) |> Audience.run_import(list.id)
+
+    assert result == %{added: 3, updated: 0, skipped: 3}
+    assert Audience.list_counts(list.id) == %{total: 3, subscribed: 3, opted_out: 0}
+    amara = Audience.get_contact_by_phone("+14155550101")
+    assert %{first_name: "Amara", company: "Harbor Coffee", timezone: "America/Los_Angeles", tags: ["vip", "in-store"]} = amara
+    assert Audience.get_contact_by_phone("+14155550102").timezone == nil
+  end
+
+  test "importing again fills blanks, never overwrites, and never resubscribes someone who opted out" do
+    {:ok, c} = Audience.create_contact(%{phone: "415 555 0101", first_name: "Amy"})
+    Audience.opt_out(c, "manual")
+    {:ok, list} = Audience.create_list(%{name: "Second"})
+    {:ok, headers, rows} = Audience.read_csv(@csv)
+    plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers))
+    assert %{new: 2, existing: 1, opted_out: 1} = plan
+    Audience.run_import(plan, list.id)
+
+    c = Audience.get_contact(c.id)
+    assert %{first_name: "Amy", last_name: "Okafor", company: "Harbor Coffee", status: "opted_out"} = c
+    assert Audience.list_counts(list.id) == %{total: 3, subscribed: 2, opted_out: 1}
+    assert Audience.count_contacts() == 3
+  end
+
+  test "files with nothing to import are refused with a reason" do
+    assert {:error, "the file is empty"} = Audience.read_csv("")
+    assert {:error, "the file has a header row but no contacts under it"} = Audience.read_csv("name,phone\n")
+  end
+
+  test "contacts: numbers are normalised, duplicates and junk refused" do
+    assert {:ok, %{phone: "+14155550123"}} = Audience.create_contact(%{phone: "(415) 555-0123"})
+    assert {:error, cs} = Audience.create_contact(%{phone: "415.555.0123"})
+    assert %{phone: ["is already one of your contacts"]} = errors_on(cs)
+    assert {:error, cs} = Audience.create_contact(%{phone: "12"})
+    assert %{phone: ["is not a phone number we can text (too short)"]} = errors_on(cs)
+    assert {:error, cs} = Audience.create_contact(%{phone: "4155550124", timezone: "Nowhere"})
+    assert %{timezone: ["is not a known time zone"]} = errors_on(cs)
+  end
+
+  test "search by name, company and digits; filter by status and list" do
+    {:ok, list} = Audience.create_list(%{name: "L"})
+    {:ok, a} = Audience.create_contact(%{phone: "4155550101", first_name: "Amara", last_name: "Okafor", company: "Harbor"}, list.id)
+    {:ok, b} = Audience.create_contact(%{phone: "2125550144", first_name: "Liam"})
+    Audience.opt_out(b, "manual")
+
+    ids = fn opts -> opts |> Audience.contacts() |> Enum.map(& &1.id) end
+    assert ids.(%{q: "amara ok"}) == [a.id]
+    assert ids.(%{q: "harb"}) == [a.id]
+    assert ids.(%{q: "(212) 555"}) == [b.id]
+    assert ids.(%{q: "100%"}) == []
+    assert ids.(%{status: "opted_out"}) == [b.id]
+    assert ids.(%{list_id: list.id}) == [a.id]
+    assert Audience.status_counts() == %{all: 2, subscribed: 1, opted_out: 1}
+    assert Audience.count_contacts(%{status: "subscribed"}) == 1
+  end
+
+  test "lists report how many members can be texted; names are unique" do
+    {list, [c | _]} = Volley.TestHelpers.list_with(3)
+    Audience.opt_out(c, "manual")
+    assert [%{name: "Test list", total: 3, subscribed: 2}] = Audience.lists()
+    assert {:error, cs} = Audience.create_list(%{name: " Test list "})
+    assert %{name: ["is already used by another list"]} = errors_on(cs)
+    Audience.delete_list(list.id)
+    assert Audience.lists() == []
+    assert Audience.count_contacts() == 3
+  end
+end
