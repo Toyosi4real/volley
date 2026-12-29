@@ -184,7 +184,7 @@ defmodule VolleyWeb.CampaignLive.Show do
               <polyline points={"0,48 " <> spark(@pace) <> " 300,48"} class="spark-fill" />
               <polyline points={spark(@pace)} class="spark-line" />
             </svg>
-            <form id="rate" phx-change="rate" class="rate">
+            <form id="pace" phx-change="rate" class="rate">
               <label for="rate">Limit <strong>{@c.rate_per_second} a second</strong></label>
               <input id="rate" type="range" name="rate" min="1" max="100" value={@c.rate_per_second} phx-debounce="250" />
             </form>
