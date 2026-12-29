@@ -2,7 +2,7 @@ defmodule Volley.Campaigns do
   @moduledoc "Creating, launching and following campaigns."
   import Ecto.Query
   alias Volley.{Repo, Campaign, Message, Contact, Settings, Template, Segments}
-  alias Volley.Campaigns.Runner
+  alias Volley.Campaigns.{Runner, AB}
 
   def get(id), do: Campaign |> Repo.get(id) |> Repo.preload(:list)
 
@@ -61,9 +61,14 @@ defmodule Volley.Campaigns do
       Volley.Audience.list_counts(campaign.list_id).subscribed == 0 ->
         {:error, "Nobody on this list can be texted: it is empty, or everyone has opted out."}
 
+      campaign.ab_test and Volley.Audience.list_counts(campaign.list_id).subscribed < 4 ->
+        {:error, "An A/B test needs at least 4 people who can be texted. Send one message to this list instead."}
+
       true ->
         materialise(campaign)
-        campaign = campaign |> Ecto.Changeset.change(status: "running", started_at: now(), scheduled_at: nil) |> Repo.update!()
+        AB.begin(campaign)
+        campaign |> Ecto.Changeset.change(status: "running", started_at: now(), scheduled_at: nil) |> Repo.update!()
+        campaign = Repo.get!(Campaign, campaign.id)
         Runner.start(campaign.id)
         announce(campaign.id)
         {:ok, campaign}
@@ -77,18 +82,25 @@ defmodule Volley.Campaigns do
 
     contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^campaign.list_id, order_by: c.id)
 
+    # In an A/B test a random part of the list is given a variant now. Everyone
+    # else is queued without one and held until the test is decided, when
+    # their message is rewritten with the variant that was chosen.
+    variants = if campaign.ab_test, do: AB.assign(for(c <- contacts, c.status != "opted_out", do: c.id), campaign.ab_sample_percent), else: %{}
+
     contacts
     |> Enum.map(fn contact ->
-      body = Template.render(campaign.body, Template.values(contact))
+      variant = Map.get(variants, contact.id)
+      body = Template.render(Campaign.variant_body(campaign, variant), Template.values(contact))
+      held? = campaign.ab_test and variant == nil
 
       {status, error} =
         cond do
           contact.status == "opted_out" -> {"skipped", "Opted out before the campaign started"}
-          body == "" -> {"skipped", "The message was empty for this contact"}
+          body == "" and not held? -> {"skipped", "The message was empty for this contact"}
           true -> {"queued", nil}
         end
 
-      %{campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, inserted_at: now, updated_at: now}
+      %{campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, variant: variant, ab_sample: variant != nil, inserted_at: now, updated_at: now}
     end)
     |> Enum.chunk_every(300)
     |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))

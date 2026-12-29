@@ -12,6 +12,7 @@ defmodule Volley.Campaigns.Runner do
   use GenServer, restart: :transient
   import Ecto.Query
   alias Volley.{Repo, Campaign, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
+  alias Volley.Campaigns.AB
 
   @tick 100
   @idle_tick 1000
@@ -60,13 +61,15 @@ defmodule Volley.Campaigns.Runner do
   def handle_info(:tick, state) do
     case Repo.get(Campaign, state.id) do
       %Campaign{status: "running"} = campaign ->
+        # An A/B test moves on here: test groups sent, wait over, winner chosen.
+        campaign = AB.advance(campaign)
         state = with_bucket(state, campaign.rate_per_second)
         {allowed, bucket} = TokenBucket.take(state.bucket, max(campaign.rate_per_second, 1), mono())
         {used, due_left?} = if allowed > 0, do: send_batch(campaign, allowed), else: {0, true}
         # give back what was not needed, so a held message does not cost a send
         bucket = TokenBucket.give_back(bucket, allowed - used)
 
-        if finished?(campaign.id) do
+        if not AB.open?(campaign) and finished?(campaign.id) do
           Campaigns.complete(campaign.id)
           {:stop, :normal, state}
         else
@@ -91,14 +94,10 @@ defmodule Volley.Campaigns.Runner do
     window = Settings.quiet_window(settings)
     price = Settings.price_micros(settings)
 
-    batch =
-      Repo.all(
-        from m in Message,
-          where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now),
-          order_by: m.id,
-          limit: ^allowed,
-          preload: [:contact]
-      )
+    due = from m in Message, where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now), order_by: m.id, limit: ^allowed, preload: [:contact]
+    # While an A/B test is undecided only the two test groups may be sent; everyone else is held.
+    due = if AB.open?(campaign), do: from(m in due, where: m.ab_sample), else: due
+    batch = Repo.all(due)
 
     used =
       Enum.count(batch, fn m ->
