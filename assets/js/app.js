@@ -25,12 +25,12 @@ const Hooks = {
     },
   },
 
-  // The message box of the composer: merge-field buttons write at the cursor.
+  // A message box of the composer: its own merge-field buttons write at the cursor.
   Body: {
     mounted() {
       this.onClick = e => {
         const chip = e.target.closest("[data-insert]")
-        if (!chip) return
+        if (!chip || (chip.dataset.target || "body") !== this.el.id) return
         const box = this.el
         const start = box.selectionStart ?? box.value.length
         const end = box.selectionEnd ?? box.value.length
@@ -39,7 +39,8 @@ const Hooks = {
         box.dispatchEvent(new Event("input", {bubbles: true}))
       }
       document.addEventListener("click", this.onClick)
-      this.handleEvent("set-body", ({body}) => {
+      this.handleEvent("set-body", ({id, body}) => {
+        if ((id || "body") !== this.el.id) return
         this.el.value = body
         this.el.focus()
       })

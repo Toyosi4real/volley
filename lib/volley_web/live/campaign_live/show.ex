@@ -1,6 +1,7 @@
 defmodule VolleyWeb.CampaignLive.Show do
   use VolleyWeb, :live_view
-  alias Volley.Campaigns
+  alias Volley.{Campaigns, ABTest}
+  alias Volley.Campaigns.AB
 
   @filters [{"all", "Everyone"}, {"delivered", "Delivered"}, {"sent", "Awaiting receipt"}, {"queued", "Queued"}, {"replied", "Replied"}, {"failed", "Failed"}, {"skipped", "Skipped"}]
 
@@ -28,7 +29,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
   def handle_info(:second, socket) do
     Process.send_after(self(), :second, 1000)
-    {:noreply, if(socket.assigns.c && socket.assigns.c.status == "running", do: assign(socket, pace: Campaigns.throughput(socket.assigns.id), waiting: Campaigns.waiting(socket.assigns.id)), else: socket)}
+    {:noreply, if(socket.assigns.c && socket.assigns.c.status == "running", do: assign(socket, now: DateTime.utc_now(), pace: Campaigns.throughput(socket.assigns.id), waiting: Campaigns.waiting(socket.assigns.id)), else: socket)}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -41,6 +42,15 @@ defmodule VolleyWeb.CampaignLive.Show do
   def handle_event("rate", %{"rate" => rate}, socket) do
     with {r, ""} when r in 1..100 <- Integer.parse(rate), do: Campaigns.set_rate(socket.assigns.c, r)
     {:noreply, load(socket)}
+  end
+
+  def handle_event("choose", %{"v" => variant}, socket) do
+    socket = assign(socket, ask: nil)
+
+    case AB.choose(Campaigns.get(socket.assigns.id), variant) do
+      {:ok, _} -> {:noreply, socket |> put_flash(:info, "Variant #{String.upcase(variant)} goes to everyone else.") |> load()}
+      {:error, why} -> {:noreply, socket |> put_flash(:error, why) |> load()}
+    end
   end
 
   def handle_event(action, _, socket) when action in ~w(pause resume cancel launch delete) do
@@ -78,9 +88,87 @@ defmodule VolleyWeb.CampaignLive.Show do
           reasons: Campaigns.failure_reasons(id),
           waiting: Campaigns.waiting(id),
           pace: Campaigns.throughput(id),
-          people: Campaigns.recipients(id, %{status: socket.assigns.filter, limit: socket.assigns.limit})
+          people: Campaigns.recipients(id, %{status: socket.assigns.filter, limit: socket.assigns.limit}),
+          now: DateTime.utc_now(),
+          ab: c.ab_test && ab_view(c)
         )
     end
+  end
+
+  # Everything the A/B card shows, worked out from the campaign and its live figures.
+  defp ab_view(c) do
+    figures = AB.figures(c.id)
+    top = Enum.max([ABTest.rate(figures["a"]), ABTest.rate(figures["b"]), 0.0001])
+    open = AB.open?(c)
+    stopped = c.status == "cancelled" and open
+
+    variants =
+      for v <- ["a", "b"] do
+        f = figures[v]
+        %{key: v, name: String.upcase(v), body: Volley.Campaign.variant_body(c, v), f: f, rate: ABTest.rate(f), width: ABTest.rate(f) / top * 100, chosen: c.ab_winner == v, won: c.ab_winner == v and c.ab_result["outcome"] == "winner"}
+      end
+
+    %{
+      variants: variants,
+      phase: c.ab_phase,
+      open: open,
+      stopped: stopped,
+      held: AB.held(c.id),
+      others: AB.others(c.id),
+      group: figures["a"]["group"] + figures["b"]["group"],
+      sent: figures["a"]["sent"] + figures["b"]["sent"],
+      can_choose: c.ab_phase in ["waiting", "undecided"] and c.status in ["running", "paused"],
+      verdict: if(c.ab_result && not stopped, do: ABTest.explain(c.ab_result, c.ab_winner)),
+      tone: cond do
+        c.ab_result == nil -> nil
+        c.ab_result["outcome"] == "winner" -> "win"
+        c.ab_phase == "undecided" -> "ask"
+        true -> "unsure"
+      end
+    }
+  end
+
+  defp ab_state(_c, %{stopped: true}), do: {"cancelled", "Cancelled before a winner"}
+  defp ab_state(%{ab_phase: "testing"}, _), do: {"running", "Sending the test"}
+  defp ab_state(%{ab_phase: "waiting", status: "paused"}, _), do: {"paused", "Paused while waiting"}
+  defp ab_state(%{ab_phase: "waiting"}, _), do: {"running", "Waiting for replies"}
+  defp ab_state(%{ab_phase: "undecided"}, _), do: {"paused", "Needs your choice"}
+  defp ab_state(%{ab_phase: "decided", ab_winner: w}, %{tone: "win"}), do: {"completed", "Variant #{String.upcase(w)} won"}
+  defp ab_state(%{ab_phase: "decided", ab_winner: w}, _), do: {"completed", "Variant #{String.upcase(w)} sent"}
+  defp ab_state(_, _), do: {"draft", "Not started"}
+
+  # Where each of the three steps stands: done, now or todo.
+  defp ab_steps(c, ab, zone, now) do
+    {one, two, three} =
+      case c.ab_phase do
+        "testing" -> {"now", "todo", "todo"}
+        p when p in ["waiting", "undecided"] -> {"done", "now", "todo"}
+        "decided" -> {"done", "done", if(c.status == "completed", do: "done", else: "now")}
+        _ -> {"todo", "todo", "todo"}
+      end
+
+    [
+      {one, "Test groups sent",
+       cond do
+         c.ab_phase == nil -> "#{c.ab_sample_percent}% of the list, half to each variant"
+         c.ab_phase == "testing" -> "#{num(ab.sent)} of #{num(ab.group)} sent"
+         true -> "#{num(ab.sent)} sent, to two random groups"
+       end},
+      {two, "Wait for replies",
+       cond do
+         c.ab_phase == "waiting" and c.status == "running" -> "Decides #{until(c.ab_decide_at, now)}, at #{clock(c.ab_decide_at, zone)}"
+         c.ab_phase == "waiting" -> "Paused. Due to decide at #{clock(c.ab_decide_at, zone)}"
+         c.ab_phase == "undecided" -> "The wait is over, with no clear winner"
+         c.ab_phase == "decided" -> "Decided #{at(c.ab_decided_at, zone)}"
+         true -> "#{wait(c.ab_wait_minutes)} after the last test message"
+       end},
+      {three, "Winner to everyone else",
+       cond do
+         c.ab_phase == "decided" -> "Variant #{String.upcase(c.ab_winner)} to #{counted(ab.others, "person", "people")}"
+         ab.held > 0 -> "#{counted(ab.held, "person is", "people are")} held back until then"
+         true -> "Everyone outside the test groups"
+       end}
+    ]
   end
 
   defp spark(values) do
@@ -88,6 +176,8 @@ defmodule VolleyWeb.CampaignLive.Show do
     n = length(values)
     values |> Enum.with_index() |> Enum.map_join(" ", fn {v, i} -> "#{Float.round(i * 300 / (n - 1), 1)},#{Float.round(46 - v * 42 / top, 1)}" end)
   end
+
+  defp held?(c, m), do: c.ab_test and m.variant == nil and m.status == "queued"
 
   defp filter_count(s, "all"), do: s.total
   defp filter_count(s, "queued"), do: s.queued + s.sending
@@ -163,14 +253,82 @@ defmodule VolleyWeb.CampaignLive.Show do
         </div>
       </section>
 
+      <section :if={@ab} class="card ab" id="ab-test">
+        <header class="card-head">
+          <div>
+            <h2>A/B test</h2>
+            <p>Two variants, each sent to a random {div(@c.ab_sample_percent, 2)}{if rem(@c.ab_sample_percent, 2) == 1, do: ".5"}% of the list. The one more people reply to goes to everyone else.</p>
+          </div>
+          <.pill status={elem(ab_state(@c, @ab), 0)} label={elem(ab_state(@c, @ab), 1)} />
+        </header>
+        <ol class="ab-steps">
+          <li :for={{{state, title, detail}, i} <- Enum.with_index(ab_steps(@c, @ab, @zone, @now), 1)} class={"is-#{state}"} aria-current={state == "now" && "step"}>
+            <b><.icon :if={state == "done"} name="check" /><span :if={state != "done"}>{i}</span></b>
+            <div><strong>{title}</strong><small>{detail}</small></div>
+          </li>
+        </ol>
+
+        <div :if={@ab.verdict} class={"ab-verdict #{@ab.tone}"} id="ab-verdict" role="status">
+          <.icon name={if @ab.tone == "win", do: "check", else: "alert"} />
+          <div>
+            <strong>{elem(@ab.verdict, 0)}</strong>
+            <p>{elem(@ab.verdict, 1)}</p>
+          </div>
+        </div>
+        <div :if={@ab.stopped} class="ab-verdict unsure" id="ab-verdict" role="status">
+          <.icon name="ban" />
+          <div>
+            <strong>Cancelled before a winner was chosen.</strong>
+            <p>Only the test groups were texted. Everyone else was held back and got nothing.</p>
+          </div>
+        </div>
+
+        <div class="ab-grid">
+          <article :for={v <- @ab.variants} class={["variant", v.chosen && "chosen"]} id={"variant-#{v.key}"}>
+            <header>
+              <b class={"vtag #{v.key}"}>{v.name}</b>
+              <strong>Variant {v.name}</strong>
+              <span :if={v.chosen} class="won-tag"><.icon name="check" />{if v.won, do: "Winner", else: "Sent to everyone else"}</span>
+            </header>
+            <div class="bubble in static">{v.body}</div>
+            <div class="ab-rate">
+              <strong>{if v.f["base"] > 0, do: ABTest.percent(v.rate), else: "–"}</strong>
+              <span>Reply rate<small>{counted(v.f["replies"], "reply", "replies")} from {counted(v.f["base"], "message", "messages")} that got out</small></span>
+            </div>
+            <div class="ab-bar" role="img" aria-label={"Reply rate of variant #{v.name}: #{ABTest.percent(v.rate)}"}><i class={v.key} style={"width:#{Float.round(v.width, 1)}%"}></i></div>
+            <dl class="ab-nums">
+              <div><dt><i class="dot d-sent"></i>Sent</dt><dd>{num(v.f["sent"])}</dd><small>of {num(v.f["group"])}</small></div>
+              <div><dt><i class="dot d-delivered"></i>Delivered</dt><dd>{num(v.f["delivered"])}</dd><small>{if v.f["failed"] > 0, do: "#{num(v.f["failed"])} failed", else: "none failed"}</small></div>
+              <div><dt><i class="dot d-replied"></i>Replied</dt><dd>{num(v.f["replies"])}</dd><small>not opt-outs</small></div>
+              <div><dt><i class="dot d-opted"></i>Opted out</dt><dd>{num(v.f["opted_out"])}</dd><small>{pct(v.f["opted_out"], v.f["base"])}</small></div>
+            </dl>
+            <button :if={@ab.can_choose} type="button" class={["btn", @ab.phase == "undecided" && "primary"]} phx-click="ask" phx-value-what={"choose-#{v.key}"}>Send {v.name} to everyone else</button>
+          </article>
+        </div>
+        <p class="ab-foot">
+          Reply rate counts each person who wrote back with anything other than an opt-out, out of the messages that went out and did not fail.
+          A winner is named only when a gap that wide would turn up by chance less than 1 time in 20; otherwise Volley says there is no clear winner.
+          <span :if={@c.ab_phase == "decided"}>These figures are live and keep counting late replies; the decision used the ones quoted above.</span>
+          <span :if={@ab.can_choose and @ab.phase == "waiting"}>You can end the wait and choose now.</span>
+        </p>
+      </section>
+
       <div class="grid-2 even">
         <section class="card pad">
           <header class="card-head flat"><div><h2>Message</h2><p>{@s.segments |> num()} parts sent · {money(@s.cost_micros)}</p></div></header>
-          <div class="bubble in static">{@c.body}</div>
+          <div :if={!@ab} class="bubble in static">{@c.body}</div>
+          <div :if={@ab && @c.ab_winner}>
+            <small class="bubble-cap"><b class={"vtag sm #{@c.ab_winner}"}>{String.upcase(@c.ab_winner)}</b>Sent to everyone outside the test groups</small>
+            <div class="bubble in static">{Volley.Campaign.variant_body(@c, @c.ab_winner)}</div>
+          </div>
+          <p :if={@ab && !@c.ab_winner} class="muted">Two variants are being tested. Everyone outside the test groups gets the one that is chosen.</p>
           <dl class="facts">
             <div><dt>Pace</dt><dd>{@c.rate_per_second} a second</dd></div>
             <div><dt>Sending hours</dt><dd>{if @c.quiet_hours, do: "Respected", else: "Off"}</dd></div>
             <div><dt>Carrier</dt><dd>{Volley.Carrier.label()}</dd></div>
+            <div :if={@ab}><dt>Test group</dt><dd>{@c.ab_sample_percent}% of the list</dd></div>
+            <div :if={@ab}><dt>Wait for replies</dt><dd>{wait(@c.ab_wait_minutes)}</dd></div>
+            <div :if={@ab}><dt>No clear winner</dt><dd>{if @c.ab_fallback == "ask", do: "Ask me", else: "Send variant A"}</dd></div>
           </dl>
         </section>
 
@@ -218,10 +376,12 @@ defmodule VolleyWeb.CampaignLive.Show do
               <td>
                 <.pill status={m.status} />
                 <.pill :if={m.replied_at} status="replied" label="Replied" />
+                <b :if={m.variant} class={"vtag sm #{m.variant}"} title={"Variant #{String.upcase(m.variant)}#{if m.ab_sample, do: ", test group"}"}>{String.upcase(m.variant)}</b>
               </td>
               <td class="wide-col">
                 <span :if={m.error && m.status in ["failed", "skipped", "queued"]} class={["reason", m.status]}>{m.error}{if m.status == "queued", do: " · trying again"}</span>
-                <span :if={!(m.error && m.status in ["failed", "skipped", "queued"])} class="clip muted">{m.body}</span>
+                <span :if={!(m.error && m.status in ["failed", "skipped", "queued"]) and held?(@c, m)} class="reason queued">Held until the test is decided</span>
+                <span :if={!(m.error && m.status in ["failed", "skipped", "queued"]) and not held?(@c, m)} class="clip muted">{m.body}</span>
               </td>
               <td class="muted nowrap">{ago(m.updated_at)}</td>
             </tr>
@@ -240,8 +400,20 @@ defmodule VolleyWeb.CampaignLive.Show do
         <p>The campaign and its delivery report are removed for good. Contacts, replies in the inbox and opt-outs are kept.</p>
         <:footer><button class="btn" phx-click="dismiss">Keep it</button><button class="btn danger solid" phx-click="delete">Delete</button></:footer>
       </.modal>
-      <.modal :if={@ask == "launch"} id="ask" title="Send this campaign now?" on_close={JS.push("dismiss")}>
-        <div class="bubble in static">{@c.body}</div>
+      <.modal :if={@ab && @ask in ["choose-a", "choose-b"]} id="ask" title={"Send variant #{String.upcase(String.last(@ask))} to everyone else?"} on_close={JS.push("dismiss")}>
+        <div class="bubble in static">{Volley.Campaign.variant_body(@c, String.last(@ask))}</div>
+        <p>{counted(@ab.held, "person is", "people are")} waiting for the result of the test. They will all get this variant, at the campaign's pace and inside their sending hours. This ends the test and cannot be undone.</p>
+        <:footer><button class="btn" phx-click="dismiss">Not yet</button><button class="btn primary" phx-click="choose" phx-value-v={String.last(@ask)} phx-disable-with="Sending…">Send variant {String.upcase(String.last(@ask))}</button></:footer>
+      </.modal>
+      <.modal :if={@ask == "launch"} id="ask" title={if @c.ab_test, do: "Start this test now?", else: "Send this campaign now?"} on_close={JS.push("dismiss")}>
+        <div :if={!@c.ab_test} class="bubble in static">{@c.body}</div>
+        <div :if={@c.ab_test} class="ab-pair">
+          <small class="bubble-cap"><b class="vtag sm">A</b>Variant A</small>
+          <div class="bubble in static">{@c.body}</div>
+          <small class="bubble-cap"><b class="vtag sm b">B</b>Variant B</small>
+          <div class="bubble in static">{@c.body_b}</div>
+          <p class="hint">Each goes to a random {div(@c.ab_sample_percent, 2)}{if rem(@c.ab_sample_percent, 2) == 1, do: ".5"}% of the list. After {wait(@c.ab_wait_minutes)} the one with more replies goes to everyone else.</p>
+        </div>
         <p class="hint">{if Volley.Carrier.simulated?(), do: "No carrier is connected, so this is a simulation: nobody receives a text.", else: "These are real text messages to real people. Once sent they cannot be recalled."}</p>
         <:footer><button class="btn" phx-click="dismiss">Not yet</button><button class="btn primary" phx-click="launch" phx-disable-with="Starting…">Send now</button></:footer>
       </.modal>

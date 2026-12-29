@@ -2,7 +2,8 @@ defmodule VolleyWeb.PagesTest do
   use VolleyWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import Volley.TestHelpers
-  alias Volley.{Audience, Campaigns, Messaging, Settings}
+  import Ecto.Query
+  alias Volley.{Audience, Campaigns, Messaging, Settings, Repo}
   alias Volley.Carrier.Fake
 
   setup do
@@ -111,6 +112,109 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
     assert [%{campaign: %{status: "draft", name: "Later"}}] = Campaigns.list()
     refute_receive {:sms, _, _}, 100
+  end
+
+  test "the composer sets up an A/B test, and the campaign page follows it to its winner", %{conn: conn} do
+    {list, _} = list_with(60)
+    {:ok, view, html} = live(conn, "/campaigns/new")
+    refute html =~ "Variant B"
+
+    form = %{"name" => "Sale test", "list_id" => to_string(list.id), "body" => "Hi {{first_name|there}}, the sale is on. Reply STOP to opt out.", "when" => "now", "rate_per_second" => "100", "ab" => "true", "body_b" => "", "ab_sample_percent" => "40", "ab_wait_minutes" => "60", "ab_fallback" => "a"}
+    html = render_change(view, "change", %{"c" => form})
+    assert html =~ "Variant B"
+    assert html =~ "12 people get A, 12 get B, chosen at random. 36 people wait for the winner."
+    assert html =~ "only a large difference will show"
+
+    # A test with nothing to compare is not sent.
+    html = view |> element("#composer") |> render_submit(%{"go" => "send"})
+    assert html =~ "Variant B is empty."
+    html = render_change(view, "change", %{"c" => %{form | "body_b" => form["body"]}})
+    assert html =~ "Variant B is the same as variant A."
+
+    html = render_change(view, "change", %{"c" => %{form | "body_b" => "Hi {{first_name}} — want first pick of the sale?"}})
+    assert html =~ "note-b-encoding"
+    assert html =~ "note-b-fallback"
+    refute html =~ ~s(id="note-encoding")
+    # a suggestion under variant B changes variant B, not A
+    html = render_click(view, "simplify", %{"v" => "b"})
+    refute html =~ "note-b-encoding"
+    assert html =~ "Hi Person1 - want first pick of the sale?"
+    assert html =~ "Hi Person1, the sale is on."
+
+    html = view |> element("#composer") |> render_submit(%{"go" => "send"})
+    assert html =~ "Start the test"
+    assert html =~ "Waits 1 hour, sends the winner to the other 36"
+    assert html =~ "Sends variant A"
+    render_click(view, "confirm")
+    [%{campaign: c}] = Campaigns.list()
+    assert_redirect(view, "/campaigns/#{c.id}")
+    assert %{ab_test: true, body_b: "Hi {{first_name}} - want first pick of the sale?", ab_sample_percent: 40, ab_wait_minutes: 60, ab_fallback: "a"} = c
+
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end, 6000)
+    {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
+    assert html =~ "A/B test"
+    assert html =~ "Waiting for replies"
+    assert html =~ "36 people are held back until then"
+    assert html =~ "Held until the test is decided"
+    assert view |> element("#variant-a") |> render() =~ "the sale is on"
+    assert view |> element("#variant-b .ab-nums") |> render() =~ ~r/Sent.*12.*of 12/s
+    assert has_element?(view, "#variant-b button", "Send B to everyone else")
+    refute has_element?(view, "#ab-verdict")
+
+    winners = Repo.all(from m in Volley.Message, where: m.campaign_id == ^c.id and m.variant == "b" and m.ab_sample, preload: [:contact])
+    for m <- Enum.take(winners, 7), do: Messaging.receive_inbound(m.contact.phone, "Yes please")
+    html = eventually(fn -> html = render(view); html =~ "7 replies from 12 messages" && html end)
+    assert html =~ "58.3%"
+
+    Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+    html = eventually(fn -> html = render(view); html =~ "Variant B won." && html end)
+    assert html =~ "B drew replies from 58.3% (7 of 12) against 0.0% (0 of 12) for A."
+    assert html =~ "Variant B goes to everyone else."
+    assert view |> element("#variant-b .won-tag") |> render() =~ "Winner"
+    refute has_element?(view, "#variant-a .won-tag")
+    refute has_element?(view, "#variant-b button")
+    refute html =~ "Held until the test is decided"
+
+    {:ok, _, html} = live(conn, "/campaigns")
+    assert html =~ "A/B · B"
+  end
+
+  test "with no clear winner and the campaign set to ask, the page asks and sends what is chosen", %{conn: conn} do
+    {list, _} = list_with(40)
+    {:ok, c} = Campaigns.launch(campaign(list, %{name: "Ask me", ab_test: true, body_b: "Hello again {{first_name}}", ab_sample_percent: 50, ab_fallback: "ask"}))
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end, 6000)
+    Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "undecided" end, 6000)
+
+    {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
+    assert html =~ "Needs your choice"
+    assert html =~ "Too little data to pick a winner."
+    assert html =~ "Nobody replied to either variant, so there is nothing to compare."
+    assert html =~ "Nothing more is sent until you choose"
+    assert Campaigns.stats(c.id).queued == 20
+
+    html = view |> element("#variant-b button") |> render_click()
+    assert html =~ "Send variant B to everyone else?"
+    assert html =~ "20 people are waiting"
+    assert Campaigns.get(c.id).ab_phase == "undecided"
+    html = render_click(view, "choose", %{"v" => "b"})
+    assert html =~ "You chose variant B for everyone else."
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+    assert %{sent: 40} = Campaigns.stats(c.id)
+    # A forged second choice changes nothing.
+    render_click(view, "choose", %{"v" => "a"})
+    assert Campaigns.get(c.id).ab_winner == "b"
+  end
+
+  test "a draft A/B campaign shows both variants and the plan before it starts", %{conn: conn} do
+    {list, _} = list_with(8)
+    c = campaign(list, %{name: "Draft test", ab_test: true, body_b: "Second wording", ab_wait_minutes: 120})
+    {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
+    assert html =~ "Not started"
+    assert html =~ "Second wording"
+    assert html =~ "2 hours after the last test message"
+    assert view |> element("button", "Send now") |> render_click() =~ "Start this test now?"
   end
 
   test "the inbox sends a reply, and offers no reply box for someone who opted out", %{conn: conn} do

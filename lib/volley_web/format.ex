@@ -89,6 +89,21 @@ defmodule VolleyWeb.Format do
     end
   end
 
+  @doc "A length of time set in minutes, in the largest unit that fits: `45 minutes`, `2 hours`, `1 day`."
+  def wait(minutes) when rem(minutes, 1440) == 0, do: counted(div(minutes, 1440), "day", "days")
+  def wait(minutes) when rem(minutes, 60) == 0, do: counted(div(minutes, 60), "hour", "hours")
+  def wait(minutes), do: counted(minutes, "minute", "minutes")
+
+  @doc "How long until a moment, for a countdown: `in 40 s`, `in 12 min`, `in 3 h 5 min`."
+  def until(%DateTime{} = t, now \\ DateTime.utc_now()) do
+    case DateTime.diff(t, now) do
+      s when s <= 0 -> "any moment now"
+      s when s < 60 -> "in #{s} s"
+      s when s < 3600 -> "in #{div(s + 59, 60)} min"
+      s -> "in #{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+    end
+  end
+
   def initials(contact) do
     case {contact.first_name, contact.last_name} do
       {f, l} when f not in [nil, ""] and l not in [nil, ""] -> String.upcase(String.first(f) <> String.first(l))

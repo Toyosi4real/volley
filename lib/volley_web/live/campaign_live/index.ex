@@ -48,6 +48,7 @@ defmodule VolleyWeb.CampaignLive.Index do
             <tr :for={%{campaign: c, stats: s} <- @shown} phx-click={JS.navigate(~p"/campaigns/#{c.id}")} class="clickable">
               <td>
                 <.link navigate={~p"/campaigns/#{c.id}"} class="strong">{c.name}</.link>
+                <span :if={c.ab_test} class="tag ab-tag" title={if c.ab_winner, do: "A/B test: variant #{String.upcase(c.ab_winner)} went to everyone else", else: "A/B test"}>A/B{if c.ab_winner, do: " · #{String.upcase(c.ab_winner)}"}</span>
                 <small>{(c.list && c.list.name) || "List deleted"} · {cond do
                   c.status == "scheduled" -> "starts #{at(c.scheduled_at, @zone)}"
                   c.started_at -> "started #{ago(c.started_at)}"

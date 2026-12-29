@@ -48,4 +48,20 @@ defmodule VolleyWeb.FormatTest do
     assert Format.contact_name(%{first_name: nil, last_name: nil, phone: "+14155550123"}) == "+1 (415) 555-0123"
     assert Format.at(~U[2026-12-26 20:04:00Z], "America/New_York") == "Dec 26, 3:04 pm"
   end
+
+  test "waits and countdowns" do
+    assert Format.wait(1) == "1 minute"
+    assert Format.wait(45) == "45 minutes"
+    assert Format.wait(60) == "1 hour"
+    assert Format.wait(90) == "90 minutes"
+    assert Format.wait(240) == "4 hours"
+    assert Format.wait(1440) == "1 day"
+
+    now = ~U[2026-12-29 12:00:00Z]
+    assert Format.until(~U[2026-12-29 11:59:00Z], now) == "any moment now"
+    assert Format.until(~U[2026-12-29 12:00:40Z], now) == "in 40 s"
+    assert Format.until(~U[2026-12-29 12:01:00Z], now) == "in 1 min"
+    assert Format.until(~U[2026-12-29 12:11:30Z], now) == "in 12 min"
+    assert Format.until(~U[2026-12-29 15:05:00Z], now) == "in 3 h 5 min"
+  end
 end
