@@ -35,6 +35,22 @@ screen updates live as messages go out.
   messages failed; and every recipient with their status.
 - Pause, resume, cancel, and change the pace while it is sending.
 
+**A/B tests**
+- Write two versions of a message, variant A and variant B. Volley sends each to its own small group, drawn at random from the list
+  (20% of the list by default, half to each version), and holds everyone else back.
+- It then waits for replies, for as long as you chose (an hour by default, counted from the last test
+  message), and sends the version more people replied to, to everyone else.
+- An opt-out is not a reply. Someone who writes STOP does not count in a version's favour, and each
+  person counts once however many texts they send.
+- A winner is named only when the gap is too wide to be luck: one that chance alone would produce less
+  than 1 time in 20 (Fisher's exact test). Otherwise the page says "No clear winner" or "Too little data",
+  shows the numbers, and does what you chose beforehand: sends version A, or waits for you to pick.
+- The campaign page shows both versions side by side as it happens: sent, delivered, replied and opted
+  out for each, the reply rate, a countdown to the decision, which version went to everyone else, and why
+  in a sentence. You can end the wait early and choose yourself.
+
+![An A/B test after the winner was sent](docs/ab-test.jpg)
+
 **Rules it keeps**
 - **Opt-outs are final.** STOP (or STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, OPTOUT, REVOKE) unsubscribes the sender at once
   and is answered once. They are skipped by every later campaign, including one already in progress, and
@@ -45,6 +61,9 @@ screen updates live as messages go out.
 - **One message each.** A unique index makes it impossible for a campaign to text the same person twice.
 - **Restarts.** A campaign that was sending when the server stopped carries on when it starts again. A
   message that was in the carrier's hands at that moment is marked failed rather than sent a second time.
+- **All of it holds during an A/B test.** The test groups and the winner go out at the campaign's pace and
+  inside each person's sending hours; someone who opts out while held back is never texted; nobody gets
+  both versions; and a test interrupted by a restart resumes with the same groups and the same deadline.
 
 **Inbox**
 - Conversations with everyone who wrote back, each reply credited to the campaign it answers, unread
@@ -70,6 +89,10 @@ Out of the box there is **no carrier**: a built-in simulator stands in for one. 
 delivery receipts a moment later, fails a few the way real networks do, and has a few people write back.
 Nobody receives a text and nothing is charged. The sample phone numbers are in the 555-01xx range that is
 reserved for fiction.
+
+In the simulator a message that asks a question draws more replies than one that does not, so an A/B test
+has something to find. With no carrier connected the composer also offers a one-minute wait, which lets you
+watch a whole test from the first message to the winner. The sample data includes one finished test.
 
 ### Sending real texts
 
@@ -123,19 +146,26 @@ lib/volley/
   quiet_hours.ex    "is it daytime for this person?" across time zones
   token_bucket.ex   the rate limit
   keywords.ex       STOP / START / HELP
+  ab_test.ex        A/B tests: group sizes, Fisher's exact test, the verdict in words
   audience.ex       contacts, lists, import
   messaging.ex      sending, receipts, replies, opt-outs
   campaigns.ex      campaign lifecycle and reports
+  campaigns/ab.ex          the steps of an A/B test: groups, wait, decision, release
   campaigns/runner.ex      one process per sending campaign
   campaigns/scheduler.ex   starts scheduled campaigns, recovers after a restart
   carrier/          the carrier interface, the simulator, Twilio
 lib/volley_web/live/       the console: overview, campaigns, contacts, inbox, settings
 ```
 
-The first seven modules are plain functions with no database or process, which is where most of the tests
+The first eight modules are plain functions with no database or process, which is where most of the tests
 are. A runner claims a message by marking it `sending` before the carrier is called, so a crash can never
 lead to a second send; the cost is that a message caught mid-flight is reported as failed even if the
 carrier did take it.
+
+An A/B test adds no second process. Everyone on the list gets a queued message at launch; the two test
+groups carry their version, and the rest carry none and are passed over by the runner until the test is
+decided. Where the test stands is a column on the campaign, and the decision rewrites the held messages
+and releases them in one transaction, so a crash leaves the test either open or fully decided.
 
 ## Tests
 
@@ -143,9 +173,11 @@ carrier did take it.
 mix test
 ```
 
-93 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
+118 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
 across daylight-saving changes, the token bucket, settings, import, opt-out and opt-in, receipts, retries,
 the rate limit measured against the clock, pause, resume and cancel, recovery after a restart, scheduling,
+A/B tests (group sizes, Fisher's exact test against published values, a clear winner, a tie, too little
+data, asking a person, and a pause, a restart and a cancel in the middle of a test),
 the overview's numbers, the Twilio signature against Twilio's published examples, the Twilio adapter against
 a stand-in server, the webhooks, and every page.
 
@@ -162,6 +194,10 @@ a stand-in server, the webhooks, and every page.
 - **A person's time zone is whatever was imported**, or the workspace default. It is not worked out from the
   area code.
 - **No user accounts or roles.** The optional password protects the whole console with one login.
+- **An A/B test compares two versions by replies only.** There are no clicks to count, and no third
+  version. With small groups most tests end without a clear winner, and Volley says so rather than pick one.
+- **The wait in an A/B test starts when the last test message has gone.** If some of the test group are
+  outside their sending hours, that is their next morning.
 - **Plain SMS only**: no pictures (MMS), no link shortening or click tracking.
 - **Volley does not make a campaign lawful.** It enforces opt-outs and sending hours, but consent, sender
   registration (such as 10DLC in the US) and what you may say are your responsibility.

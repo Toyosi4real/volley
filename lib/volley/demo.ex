@@ -74,6 +74,7 @@ defmodule Volley.Demo do
 
     price = Settings.price_micros()
     Enum.each(@past, fn {days_ago, name, list_name, body} -> past_campaign(days_ago, name, lists[list_name], body, now, price) end)
+    past_ab_test(2, lists["VIP customers"], now, price)
 
     {:ok, _} = Campaigns.create(%{name: "New year, new trails", body: "Happy New Year {{first_name|from Northwind}}! Start it outside: 20% off all trail maps and guidebooks this week. nwo.example/trails Reply STOP to opt out.", list_id: lists["Newsletter"].id, rate_per_second: 20, scheduled_at: DateTime.add(now, 4, :day)})
     {:ok, _} = Campaigns.create(%{name: "Spring preview (draft)", body: "Hi {{first_name|there}}, the spring collection lands March 1. VIPs get first pick.", list_id: lists["VIP customers"].id})
@@ -81,6 +82,64 @@ defmodule Volley.Demo do
     {:ok, live} = Campaigns.create(%{name: "Boxing week flash sale", body: "Hi {{first_name|there}}, 48 hours only: an extra 15% off everything already on sale at Northwind. nwo.example/flash Reply STOP to opt out.", list_id: lists["Newsletter"].id, rate_per_second: 4, quiet_hours: false})
     {:ok, _} = Campaigns.launch(live)
     :ok
+  end
+
+  @ab_a "Northwind: your loyalty points expire on Dec 31. Spend them at nwo.example/points Reply STOP to opt out."
+  @ab_b "Hi {{first_name|there}}, your Northwind points expire Dec 31. Want to know what they are worth? Reply YES and we will tell you. Reply STOP to opt out."
+
+  # A finished A/B test: two wordings to two random groups, an hour's wait, then
+  # whatever the figures support, worked out by the same rule a live test uses.
+  defp past_ab_test(days_ago, list, now, price) do
+    start = now |> DateTime.add(-days_ago, :day) |> Map.put(:minute, 30) |> Map.put(:second, 0)
+    decided = DateTime.add(start, 3700)
+
+    campaign =
+      Repo.insert!(%Campaign{name: "Loyalty points reminder", body: @ab_a, body_b: @ab_b, ab_test: true, ab_sample_percent: 40, ab_wait_minutes: 60, ab_phase: "waiting", ab_decide_at: decided, list_id: list.id, status: "completed", rate_per_second: 10, started_at: start, finished_at: DateTime.add(decided, 40), inserted_at: DateTime.add(start, -1800), updated_at: start})
+
+    contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^list.id, order_by: c.id)
+    variants = Campaigns.AB.assign(for(c <- contacts, c.status != "opted_out", do: c.id), campaign.ab_sample_percent)
+    {tested, others} = Enum.split_with(contacts, &Map.has_key?(variants, &1.id))
+
+    row = fn c, variant, sent, sample ->
+      text = Template.render(Campaign.variant_body(campaign, variant), Template.values(c))
+      seg = Segments.count(text).segments
+      base = %{campaign_id: campaign.id, contact_id: c.id, direction: "outbound", kind: "campaign", body: text, segments: seg, attempts: 1, variant: variant, ab_sample: sample, inserted_at: start, updated_at: sent, error: nil, sent_at: nil, delivered_at: nil, replied_at: nil, cost_micros: 0, carrier_id: nil, status: "delivered"}
+      handed = %{sent_at: sent, cost_micros: seg * price, carrier_id: "SIM" <> Integer.to_string(c.id * 7919 + campaign.id, 16)}
+
+      cond do
+        c.status == "opted_out" -> Map.merge(base, %{attempts: 0, variant: nil, ab_sample: false, status: "skipped", error: "Opted out before the campaign started"})
+        match?({:failed, _}, Simulator.fate(c.phone)) -> base |> Map.merge(handed) |> Map.merge(%{status: "failed", error: elem(Simulator.fate(c.phone), 1)})
+        true -> base |> Map.merge(handed) |> Map.put(:delivered_at, DateTime.add(sent, 2))
+      end
+    end
+
+    answer = fn variant, sample, reply_rate ->
+      for {mid, cid, at} <- Repo.all(from m in Message, where: m.campaign_id == ^campaign.id and m.variant == ^variant and m.ab_sample == ^sample and m.status == "delivered", select: {m.id, m.contact_id, m.delivered_at}) do
+        roll = :rand.uniform()
+        at = DateTime.add(at, 30 + :rand.uniform(3000))
+
+        if roll < reply_rate + 0.015 do
+          stop? = roll < 0.015
+          Repo.update_all(from(m in Message, where: m.id == ^mid), set: [replied_at: at])
+          Repo.insert!(%Message{campaign_id: campaign.id, contact_id: cid, direction: "inbound", kind: "inbound", body: if(stop?, do: "STOP", else: Enum.random(["YES", "Yes", "Yes please", "YES", "How many do I have?", "Thanks!"])), segments: 1, status: "received", inserted_at: at, updated_at: at})
+          Repo.update_all(from(c in Contact, where: c.id == ^cid), set: [last_inbound_at: at, unread: if(stop?, do: 0, else: 1)])
+          if stop?, do: Repo.update_all(from(c in Contact, where: c.id == ^cid), set: [status: "opted_out", opted_out_at: at, opt_out_source: "campaign:#{campaign.id}"])
+        end
+      end
+    end
+
+    tested |> Enum.with_index() |> Enum.map(fn {c, i} -> row.(c, variants[c.id], DateTime.add(start, div(i, 10)), true) end) |> then(&Repo.insert_all(Message, &1))
+    answer.("a", true, 0.07)
+    answer.("b", true, 0.19)
+
+    figures = Campaigns.AB.figures(campaign.id)
+    result = Volley.ABTest.verdict(figures["a"], figures["b"])
+    winner = result["winner"] || "a"
+    result = Map.put(result, "picked_by", if(result["winner"], do: "rule", else: "fallback"))
+    campaign |> Ecto.Changeset.change(ab_phase: "decided", ab_winner: winner, ab_decided_at: decided, ab_result: result) |> Repo.update!()
+
+    others |> Enum.with_index() |> Enum.map(fn {c, i} -> row.(c, winner, DateTime.add(decided, div(i, 10)), false) end) |> Enum.chunk_every(250) |> Enum.each(&Repo.insert_all(Message, &1))
+    answer.(winner, false, if(winner == "b", do: 0.19, else: 0.07))
   end
 
   defp past_campaign(days_ago, name, list, body, now, price) do

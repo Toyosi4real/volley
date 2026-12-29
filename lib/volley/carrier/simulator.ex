@@ -10,10 +10,13 @@ defmodule Volley.Carrier.Simulator do
 
   Whether a number is reachable is fixed by the number itself, so the same
   contact fails the same way every time, as a landline would.
+
+  A message that asks a question draws replies more often than one that does
+  not, as it tends to with real people, so an A/B test has something to find.
   """
   @behaviour Volley.Carrier
 
-  @defaults [latency: {15, 60}, receipt_delay: {400, 2600}, transient_rate: 0.02, undeliverable_percent: 5, reply_rate: 0.06, stop_share: 0.2, reply_delay: {3000, 25_000}]
+  @defaults [latency: {15, 60}, receipt_delay: {400, 2600}, transient_rate: 0.02, undeliverable_percent: 5, reply_rate: 0.06, question_boost: 2.5, stop_share: 0.2, reply_delay: {3000, 25_000}]
 
   @failures ["Unreachable: the handset is off or out of coverage", "Landline: this number cannot receive texts", "Blocked by the recipient's carrier as spam", "Unknown subscriber: the number is not in service"]
 
@@ -27,6 +30,7 @@ defmodule Volley.Carrier.Simulator do
   @impl true
   def send_sms(%{to: to, ref: ref} = message) do
     cfg = config()
+    cfg = Keyword.put(cfg, :boost, if(String.contains?(Map.get(message, :body, ""), "?"), do: cfg[:question_boost], else: 1.0))
     pause(cfg[:latency])
 
     if :rand.uniform() < cfg[:transient_rate] do
@@ -45,9 +49,14 @@ defmodule Volley.Carrier.Simulator do
       :delivered ->
         Volley.Messaging.record_status(ref, "delivered", nil)
 
-        if kind == "campaign" and :rand.uniform() < cfg[:reply_rate] do
+        # Opt-outs come at the same rate whatever the message says; only real replies follow the wording.
+        stop = cfg[:reply_rate] * cfg[:stop_share]
+        reply = cfg[:reply_rate] * (1 - cfg[:stop_share]) * Keyword.get(cfg, :boost, 1.0)
+        roll = :rand.uniform()
+
+        if kind == "campaign" and roll < stop + reply do
           pause(cfg[:reply_delay])
-          body = if :rand.uniform() < cfg[:stop_share], do: Enum.random(["STOP", "Stop", "stop", "Unsubscribe", "STOP."]), else: Enum.random(@replies)
+          body = if roll < stop, do: Enum.random(["STOP", "Stop", "stop", "Unsubscribe", "STOP."]), else: Enum.random(@replies)
           Volley.Messaging.receive_inbound(to, body)
         end
 
