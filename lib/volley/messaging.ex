@@ -203,8 +203,15 @@ defmodule Volley.Messaging do
       fresh.status == "opted_out" -> {:error, "This person has opted out, so nothing can be sent to them."}
       body == "" -> {:error, "Write a message first."}
       Segments.count(body).segments > 10 -> {:error, "That message is too long to send as a text."}
+      just_sent?(fresh.id, body) -> {:error, "You sent them exactly that a moment ago. Change it, or wait a few seconds to send it again."}
       true -> {:ok, send_direct(fresh, body, "reply", Settings.all())}
     end
+  end
+
+  # A double click, or the same reply open in two windows. A failed one may be sent again at once.
+  defp just_sent?(contact_id, body) do
+    since = DateTime.add(now(), -10)
+    Repo.exists?(from m in Message, where: m.contact_id == ^contact_id and m.kind == "reply" and m.body == ^body and m.status != "failed" and m.inserted_at > ^since)
   end
 
   defp send_direct(contact, body, kind, settings) do

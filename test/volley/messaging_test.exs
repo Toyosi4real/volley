@@ -200,4 +200,15 @@ defmodule Volley.MessagingTest do
     assert %{status: "opted_out", opt_out_source: "carrier"} = Audience.get_contact(contact.id)
     assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "hello")
   end
+
+  test "the same reply twice in a row is sent once, unless the first one failed" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    {:ok, m} = Messaging.send_reply(c, "On our way")
+    assert {:error, "You sent them exactly that a moment ago" <> _} = Messaging.send_reply(c, "On our way ")
+    assert {:ok, _} = Messaging.send_reply(c, "On our way!")
+    eventually(fn -> Repo.get(Message, m.id).status == "sent" end)
+
+    :ok = Messaging.record_status(m.id, "failed", "Unreachable")
+    assert {:ok, _} = Messaging.send_reply(c, "On our way")
+  end
 end
