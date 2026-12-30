@@ -70,7 +70,7 @@ defmodule VolleyWeb.SettingsLive do
             <div class="field-row">
               <label class="field">
                 <span>Default country for numbers</span>
-                <select name="s[default_country]"><option :for={c <- Volley.Phone.countries()} value={c} selected={@s["default_country"] == c}>{c}</option></select>
+                <select name="s[default_country]"><option :for={{c, name} <- Volley.Phone.country_options()} value={c} selected={@s["default_country"] == c}>{name}</option></select>
                 <small>Numbers written without a country code are read as this country's.</small>
               </label>
               <label class="field">

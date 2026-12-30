@@ -114,7 +114,25 @@ defmodule Volley.PureTest do
 
     test "pretty" do
       assert Phone.pretty("+14155550123") == "+1 (415) 555-0123"
-      assert Phone.pretty("+447911123456") == "+447911123456"
+      assert Phone.pretty("+447911123456") == "+44 7911 123456"
+      assert Phone.pretty("+33612345678") == "+33 612 345 678"
+      assert Phone.pretty("+2348031234567") == "+234 803 123 4567"
+      assert Phone.pretty("+4915112345678") == "+49 151 1234 5678"
+      assert Phone.pretty("+6581234567") == "+65 8123 4567"
+      # a country Volley has no rules for is left as it is
+      assert Phone.pretty("+380501234567") == "+380501234567"
+    end
+
+    test "countries whose numbers have no trunk prefix, and ones with several lengths" do
+      assert Phone.normalize("612 34 56 78", "ES") == {:ok, "+34612345678"}
+      assert Phone.normalize("8123 4567", "SG") == {:ok, "+6581234567"}
+      assert Phone.normalize("(11) 98765-4321", "BR") == {:ok, "+5511987654321"}
+      assert Phone.normalize("021 123 456", "NZ") == {:ok, "+6421123456"}
+      assert Phone.normalize("0211234567", "NZ") == {:ok, "+64211234567"}
+      assert Phone.normalize("087 123 4567", "IE") == {:ok, "+353871234567"}
+      assert Phone.normalize("0612345678", "ES") == {:error, "too long"}
+      assert {"IE", "Ireland (+353)"} in Phone.country_options()
+      assert length(Phone.country_options()) == length(Phone.countries())
     end
   end
 

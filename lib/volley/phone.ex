@@ -9,18 +9,43 @@ defmodule Volley.Phone do
 
   # country => {calling code, national number lengths, trunk prefix to drop}
   @countries %{
-    "US" => {"1", [10], "1"},
-    "CA" => {"1", [10], "1"},
-    "GB" => {"44", [10], "0"},
-    "NG" => {"234", [10], "0"},
     "AU" => {"61", [9], "0"},
+    "BE" => {"32", [8, 9], "0"},
+    "BR" => {"55", [10, 11], "0"},
+    "CA" => {"1", [10], "1"},
+    "CH" => {"41", [9], "0"},
     "DE" => {"49", [10, 11], "0"},
+    "ES" => {"34", [9], ""},
     "FR" => {"33", [9], "0"},
+    "GB" => {"44", [10], "0"},
+    "GH" => {"233", [9], "0"},
+    "IE" => {"353", [9], "0"},
     "IN" => {"91", [10], "0"},
+    "KE" => {"254", [9], "0"},
+    "MX" => {"52", [10], ""},
+    "NG" => {"234", [10], "0"},
+    "NL" => {"31", [9], "0"},
+    "NZ" => {"64", [8, 9, 10], "0"},
+    "PT" => {"351", [9], ""},
+    "SE" => {"46", [9], "0"},
+    "SG" => {"65", [8], ""},
+    "US" => {"1", [10], "1"},
     "ZA" => {"27", [9], "0"}
   }
 
+  @names %{
+    "AU" => "Australia", "BE" => "Belgium", "BR" => "Brazil", "CA" => "Canada", "CH" => "Switzerland", "DE" => "Germany",
+    "ES" => "Spain", "FR" => "France", "GB" => "United Kingdom", "GH" => "Ghana", "IE" => "Ireland", "IN" => "India",
+    "KE" => "Kenya", "MX" => "Mexico", "NG" => "Nigeria", "NL" => "Netherlands", "NZ" => "New Zealand", "PT" => "Portugal",
+    "SE" => "Sweden", "SG" => "Singapore", "US" => "United States", "ZA" => "South Africa"
+  }
+
   def countries, do: @countries |> Map.keys() |> Enum.sort()
+
+  @doc "Countries for a menu, by name: `{\"GB\", \"United Kingdom (+44)\"}`."
+  def country_options do
+    @countries |> Enum.map(fn {c, {code, _, _}} -> {c, "#{@names[c]} (+#{code})"} end) |> Enum.sort_by(&elem(&1, 1))
+  end
 
   # Calling codes after which a national number never starts with the trunk
   # zero, so one written there ("+44 07911…") is dropped, not kept as a digit.
@@ -116,8 +141,25 @@ defmodule Volley.Phone do
     end
   end
 
-  @doc "`+14155550123` as `+1 (415) 555-0123`; other countries are grouped loosely."
+  @codes @countries |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> List.delete("1")
+
+  @doc "`+14155550123` as `+1 (415) 555-0123`; countries in the list above get their code set apart and the rest in groups."
   def pretty("+1" <> <<a::binary-size(3), b::binary-size(3), c::binary-size(4)>>), do: "+1 (#{a}) #{b}-#{c}"
+  def pretty("+44" <> <<a::binary-size(4), b::binary-size(6)>>), do: "+44 #{a} #{b}"
+
+  def pretty("+" <> digits = other) do
+    case Enum.find(@codes, &String.starts_with?(digits, &1)) do
+      nil -> other
+      code -> Enum.join(["+" <> code | digits |> String.slice(String.length(code)..-1//1) |> groups()], " ")
+    end
+  end
+
   def pretty(other) when is_binary(other), do: other
   def pretty(_), do: ""
+
+  # Threes from the left, with no group of one or two left over at the end.
+  defp groups(digits) when byte_size(digits) <= 4, do: [digits]
+  defp groups(<<_::binary-size(8)>> = digits), do: [binary_part(digits, 0, 4), binary_part(digits, 4, 4)]
+  defp groups(<<_::binary-size(5)>> = digits), do: [binary_part(digits, 0, 2), binary_part(digits, 2, 3)]
+  defp groups(<<head::binary-size(3), rest::binary>>), do: [head | groups(rest)]
 end
