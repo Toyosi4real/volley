@@ -91,9 +91,22 @@ defmodule VolleyWeb.CampaignLive.Show do
           pace: Campaigns.throughput(id),
           people: Campaigns.recipients(id, %{status: socket.assigns.filter, limit: socket.assigns.limit}),
           now: DateTime.utc_now(),
+          ahead: c.status in ["draft", "scheduled"] && c.list_id && ahead(c),
           ab: c.ab_test && ab_view(c)
         )
     end
+  end
+
+  # What a campaign that has not started is going to do.
+  defp ahead(c) do
+    settings = Volley.Settings.all()
+    {from, to} = Volley.Settings.quiet_window(settings)
+
+    %{
+      forecast: Campaigns.forecast(if(c.ab_test, do: [c.body, c.body_b], else: [c.body]), c.list_id, settings),
+      opted_out: Volley.Audience.list_counts(c.list_id).opted_out,
+      hours: "#{Volley.QuietHours.format_minutes(from)} to #{Volley.QuietHours.format_minutes(to)}"
+    }
   end
 
   # Everything the A/B card shows, worked out from the campaign and its live figures.
@@ -224,7 +237,27 @@ defmodule VolleyWeb.CampaignLive.Show do
       </div>
       <div :if={@c.status == "paused"} class="banner wait"><.icon name="pause" /><span><strong>Paused.</strong> {counted(@s.queued, "message is", "messages are")} waiting. Nothing more is sent until you resume.</span></div>
 
-      <section class="funnel">
+      <section :if={@ahead} class="funnel ahead" id="ahead" aria-label="What will be sent">
+        <div class="stage">
+          <span>Will be texted</span><strong>{num(@ahead.forecast.people - @ahead.forecast.empty)}</strong>
+          <small>{if @ahead.forecast.people == 0, do: "nobody on this list can be", else: "as the list is now"}</small>
+        </div>
+        <div class="stage">
+          <span><i class="dot d-opted"></i>Skipped</span><strong>{num(@ahead.opted_out)}</strong>
+          <small>opted out</small>
+        </div>
+        <div class="stage">
+          <span>Parts each</span><strong>{@ahead.forecast.parts |> Enum.map(&elem(&1, 0)) |> Enum.min_max(fn -> {0, 0} end) |> then(fn {a, a} -> a; {a, b} -> "#{a}–#{b}" end)}</strong>
+          <small>{if length(@ahead.forecast.parts) > 1, do: parts_each(@ahead.forecast), else: "the same for everyone"}</small>
+        </div>
+        <div class="stage">
+          <span>{if @c.ab_test, do: "Cost, at most", else: "Cost"}</span><strong>{money(@ahead.forecast.cost_micros)}</strong>
+          <small>{num(Enum.sum_by(@ahead.forecast.parts, fn {p, n} -> p * n end))} parts</small>
+        </div>
+      </section>
+      <.forecast_notes :if={@ahead} f={@ahead.forecast} />
+
+      <section :if={!@ahead} class="funnel">
         <div class="stage">
           <span>Audience</span><strong>{num(@s.total)}</strong>
           <small>{if @s.skipped > 0, do: "#{num(@s.skipped)} skipped", else: "everyone on the list"}</small>
@@ -318,7 +351,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
       <div class="grid-2 even">
         <section class="card pad">
-          <header class="card-head flat"><div><h2>Message</h2><p>{@s.segments |> num()} parts sent · {money(@s.cost_micros)}</p></div></header>
+          <header class="card-head flat"><div><h2>Message</h2><p>{if @ahead, do: "Not sent yet", else: "#{num(@s.segments)} parts sent · #{money(@s.cost_micros)}"}</p></div></header>
           <div :if={!@ab} class="bubble in static">{@c.body}</div>
           <div :if={@ab && @c.ab_winner}>
             <small class="bubble-cap"><b class={"vtag sm #{@c.ab_winner}"}>{String.upcase(@c.ab_winner)}</b>Sent to everyone outside the test groups</small>
@@ -350,7 +383,15 @@ defmodule VolleyWeb.CampaignLive.Show do
               <input id="rate" type="range" name="rate" min="1" max="100" value={@c.rate_per_second} phx-debounce="250" />
             </form>
           </div>
-          <div :if={@c.status not in ["running", "paused"]}>
+          <div :if={@ahead}>
+            <header class="card-head flat"><div><h2>When it goes out</h2><p>{if @c.status == "scheduled", do: "It starts on its own", else: "Nothing is sent until you say so"}</p></div></header>
+            <dl class="facts tall">
+              <div><dt>Starts</dt><dd>{if @c.scheduled_at, do: at(@c.scheduled_at, @zone), else: "When you choose Send now"}</dd></div>
+              <div><dt>Takes</dt><dd>{about(ceil(@ahead.forecast.people / @c.rate_per_second))} at {@c.rate_per_second} a second{if @c.ab_test, do: ", and #{wait(@c.ab_wait_minutes)} waiting for replies"}</dd></div>
+              <div><dt>Sending hours</dt><dd>{if @c.quiet_hours, do: "#{@ahead.hours}, each person's own time. Others wait until their morning.", else: "Off: sends at any hour"}</dd></div>
+            </dl>
+          </div>
+          <div :if={!@ahead and @c.status not in ["running", "paused"]}>
             <header class="card-head flat"><div><h2>Why messages failed</h2><p>As reported by the carrier</p></div></header>
             <ul class="reasons" :if={@reasons != []}>
               <li :for={{reason, n} <- @reasons}>

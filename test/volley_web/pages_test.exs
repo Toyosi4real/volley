@@ -330,4 +330,28 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
     assert [%{campaign: %{name: "Big sale (copy)", status: "draft"}}, %{campaign: %{name: "Big sale"}}] = Campaigns.list()
   end
+
+  test "before it goes out, a campaign says who gets it and exactly what it costs", %{conn: conn} do
+    {list, _} = list_with(3)
+    {:ok, _} = Audience.create_contact(%{phone: "4155550201", first_name: "Łukasz"}, list.id)
+    {:ok, blank} = Audience.create_contact(%{phone: "4155550202"}, list.id)
+    Audience.opt_out(blank, "manual")
+    body = "Hi {{first_name|there}}, " <> String.duplicate("a", 100)
+    c = campaign(list, %{body: body})
+
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}")
+    ahead = view |> element("#ahead") |> render()
+    assert ahead =~ "1 for 3 people, 2 for 1"
+    # five parts at $0.0083
+    assert ahead =~ "$0.04"
+    assert has_element?(view, "#forecast-unicode", "1 person has a letter")
+
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}/edit")
+    html = view |> element("#composer") |> render_submit(%{"go" => "send"})
+    assert html =~ "1 for 3 people, 2 for 1"
+
+    {:ok, _} = Campaigns.launch(c)
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}")
+    refute has_element?(view, "#ahead")
+  end
 end

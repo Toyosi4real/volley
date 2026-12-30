@@ -28,7 +28,7 @@ defmodule VolleyWeb.CampaignLive.New do
       true ->
         {:ok,
          socket
-         |> assign(page_title: if(editing, do: "Edit #{editing.name}", else: "New campaign"), editing: editing, lists: lists, settings: settings, f: f, errors: %{}, confirm: false, tried: false)
+         |> assign(page_title: if(editing, do: "Edit #{editing.name}", else: "New campaign"), editing: editing, lists: lists, settings: settings, f: f, errors: %{}, confirm: false, tried: false, forecast: nil)
          |> estimate()}
     end
   end
@@ -73,12 +73,16 @@ defmodule VolleyWeb.CampaignLive.New do
     cond do
       errs != %{} -> {:noreply, assign(socket, errors: errs, tried: true)}
       go == "draft" -> create(socket, :draft)
-      true -> {:noreply, assign(socket, confirm: true, errors: %{})}
+      true -> {:noreply, assign(socket, confirm: true, errors: %{}, forecast: forecast(socket))}
     end
   end
 
   def handle_event("cancel-confirm", _, socket), do: {:noreply, assign(socket, confirm: false)}
   def handle_event("confirm", _, socket), do: create(socket, if(socket.assigns.f["when"] == "later", do: :schedule, else: :launch))
+
+  defp forecast(%{assigns: %{f: f, settings: settings}}) do
+    Campaigns.forecast(if(f["ab"] == "true", do: [f["body"], f["body_b"]], else: [f["body"]]), String.to_integer(f["list_id"]), settings)
+  end
 
   # Which of the two message boxes a suggestion is about.
   defp which(%{"v" => "b"}), do: "body_b"
@@ -206,10 +210,6 @@ defmodule VolleyWeb.CampaignLive.New do
 
   defp wait_label(minutes), do: minutes |> String.to_integer() |> wait()
 
-  defp took(s) when s < 60, do: "about #{counted(max(s, 1), "second", "seconds")}"
-  defp took(s) when s < 3600, do: "about #{counted(ceil(s / 60), "minute", "minutes")}"
-  defp took(s), do: "about #{Float.round(s / 3600, 1)} hours"
-
   def render(assigns) do
     {qs, qe} = Settings.quiet_window(assigns.settings)
     # With no carrier connected a one-minute wait is offered, so a test can be watched from start to finish.
@@ -323,7 +323,7 @@ defmodule VolleyWeb.CampaignLive.New do
               <label class="field">
                 <span>Pace: {@rate} a second</span>
                 <input type="range" name="c[rate_per_second]" min="1" max="100" value={@rate} />
-                <small :if={@duration > 0}>Sending to everyone takes {took(@duration)}.</small>
+                <small :if={@duration > 0}>Sending to everyone takes {about(@duration)}.</small>
                 <small :if={@duration == 0}>Carriers limit how fast a number may send. Stay under your number's limit.</small>
               </label>
               <label class="check">
@@ -380,10 +380,12 @@ defmodule VolleyWeb.CampaignLive.New do
           <div><dt>To</dt><dd>{counted(@est.counts.subscribed, "person", "people")} on {Enum.find_value(@lists, &(to_string(&1.id) == @f["list_id"] && &1.name))}</dd></div>
           <div :if={@ab}><dt>Then</dt><dd>Waits {wait_label(@f["ab_wait_minutes"])}, sends the winner to the other {num(@others)}</dd></div>
           <div :if={@ab}><dt>No clear winner</dt><dd>{if @f["ab_fallback"] == "ask", do: "Asks you which to send", else: "Sends variant A"}</dd></div>
-          <div><dt>Pace</dt><dd>{@rate} a second, {took(@duration)}</dd></div>
+          <div><dt>Pace</dt><dd>{@rate} a second, {about(@duration)}</dd></div>
           <div><dt>Sending hours</dt><dd>{if @f["quiet_hours"] == "true", do: "#{@qs} to #{@qe}, recipient's time", else: "Off: sends at any hour"}</dd></div>
-          <div class="total"><dt>{if @ab and @est.count.segments != @est_b.count.segments, do: "Cost, at most", else: "Estimated cost"}</dt><dd>{money(@cost)}</dd></div>
+          <div><dt>Parts each</dt><dd>{parts_each(@forecast)}</dd></div>
+          <div class="total"><dt>{if @ab, do: "Cost, at most", else: "Cost"}</dt><dd>{money(@forecast.cost_micros)}</dd></div>
         </dl>
+        <.forecast_notes f={@forecast} />
         <p :if={Volley.Carrier.simulated?()} class="hint">No carrier is connected, so this is a simulation: nobody receives a text and nothing is charged.</p>
         <p :if={not Volley.Carrier.simulated?()} class="hint strong">These are real text messages to real people. Once sent they cannot be recalled.</p>
         <:footer>

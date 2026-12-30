@@ -340,4 +340,27 @@ defmodule Volley.CampaignsTest do
     eventually(fn -> Campaigns.stats(c.id).sent == 2 end)
     assert Repo.get(Message, busy.id).status == "queued"
   end
+
+  test "the forecast counts parts person by person, so names that need more are not a surprise on the bill" do
+    {list, _} = list_with(3)
+    {:ok, _} = Audience.create_contact(%{phone: "4155550201", first_name: "Łukasz"}, list.id)
+    {:ok, _} = Audience.create_contact(%{phone: "4155550202", first_name: String.duplicate("Long", 20)}, list.id)
+    {:ok, gone} = Audience.create_contact(%{phone: "4155550203", first_name: "Łucja"}, list.id)
+    Audience.opt_out(gone, "manual")
+    body = "Hi {{first_name}}, " <> String.duplicate("a", 100)
+
+    f = Campaigns.forecast([body], list.id)
+    assert %{people: 5, parts: [{1, 3}, {2, 2}], usual: 1, unicode: 1, empty: 0} = f
+    assert f.cost_micros == 7 * 8300
+    # and that is what it comes to
+    {:ok, c} = Campaigns.launch(campaign(list, %{body: body}))
+    done(c)
+    assert Campaigns.stats(c.id).cost_micros == f.cost_micros
+
+    # Two versions: each person at the dearer one. Nobody at all: nothing.
+    assert Campaigns.forecast(["Hi", body], list.id).cost_micros == f.cost_micros
+    {:ok, empty} = Audience.create_list(%{name: "Empty"})
+    assert %{people: 0, parts: [], cost_micros: 0} = Campaigns.forecast([body], empty.id)
+    assert %{empty: 5, parts: []} = Campaigns.forecast(["{{company}}"], list.id)
+  end
 end

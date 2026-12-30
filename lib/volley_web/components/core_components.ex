@@ -88,6 +88,16 @@ defmodule VolleyWeb.CoreComponents do
     """
   end
 
+  attr :f, :map, required: true
+
+  @doc "What a forecast has to say beyond its numbers: who costs more than the rest, and who gets nothing."
+  def forecast_notes(assigns) do
+    ~H"""
+    <p :if={@f.unicode > 0} class="hint" id="forecast-unicode">{VolleyWeb.Format.counted(@f.unicode, "person has a letter", "people have letters")} outside the standard text alphabet in their details, such as Ł or 李, so their message takes more parts.</p>
+    <p :if={@f.empty > 0} class="hint strong" id="forecast-empty">{VolleyWeb.Format.counted(@f.empty, "person", "people")} would get an empty message, and will be skipped.</p>
+    """
+  end
+
   attr :id, :string, default: "zones"
 
   @doc "Suggestions for a time zone field, which takes `list={id}`."

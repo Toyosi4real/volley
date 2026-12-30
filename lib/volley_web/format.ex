@@ -94,6 +94,22 @@ defmodule VolleyWeb.Format do
   def wait(minutes) when rem(minutes, 60) == 0, do: counted(div(minutes, 60), "hour", "hours")
   def wait(minutes), do: counted(minutes, "minute", "minutes")
 
+  @doc "Roughly how long something takes, from seconds: `about 50 seconds`, `about 2.5 hours`."
+  def about(s) when s < 60, do: "about #{counted(max(s, 1), "second", "seconds")}"
+  def about(s) when s < 3600, do: "about #{counted(ceil(s / 60), "minute", "minutes")}"
+
+  def about(s) do
+    case Float.round(s / 3600, 1) do
+      1.0 -> "about 1 hour"
+      h -> "about #{if h == trunc(h), do: trunc(h), else: h} hours"
+    end
+  end
+
+  @doc "How many parts people's messages take, from a forecast: `1`, or `1 for 994 people, 2 for 2`."
+  def parts_each(%{parts: []}), do: "–"
+  def parts_each(%{parts: [{parts, _}]}), do: to_string(parts)
+  def parts_each(%{parts: [{parts, n} | rest]}), do: Enum.join(["#{parts} for #{counted(n, "person", "people")}" | Enum.map(rest, fn {p, n} -> "#{p} for #{num(n)}" end)], ", ")
+
   @doc "How long until a moment, for a countdown: `in 40 s`, `in 12 min`, `in 3 h 5 min`."
   def until(%DateTime{} = t, now \\ DateTime.utc_now()) do
     case DateTime.diff(t, now) do

@@ -297,6 +297,39 @@ defmodule Volley.Campaigns do
     %{counts: counts, preview: preview, count: count, sample: sample, cost_micros: count.segments * counts.subscribed * price, price_micros: price}
   end
 
+  @doc """
+  What sending would really come to, worked out person by person: a long name,
+  or one with a letter outside the standard alphabet, can push a message into
+  another part for some people and not others. With two bodies (an A/B test)
+  each person is counted at the dearer, since either may win.
+
+  `parts` says how many people get a message of how many parts, `unicode` how
+  many get one part more than others only because of a letter in their details.
+  """
+  def forecast(bodies, list_id, settings \\ Settings.all()) do
+    contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^list_id and c.status == "subscribed")
+    # A message without merge fields is the same for everyone, and is counted once.
+    plain? = Enum.all?(bodies, &(Template.fields(&1) == []))
+    whole = if plain?, do: dearest(bodies, %{})
+
+    counts = Enum.map(contacts, fn c -> whole || dearest(bodies, Template.values(c)) end)
+    parts = counts |> Enum.map(& &1.segments) |> Enum.frequencies()
+    usual = parts |> Enum.max_by(fn {segments, n} -> {n, -segments} end, fn -> {0, 0} end) |> elem(0)
+    standard? = Enum.all?(bodies, &(Segments.count(&1).encoding == :gsm7))
+    segments = Enum.sum(for {s, n} <- parts, do: s * n)
+
+    %{
+      people: length(contacts),
+      parts: parts |> Map.delete(0) |> Enum.sort(),
+      empty: Map.get(parts, 0, 0),
+      usual: usual,
+      unicode: if(standard?, do: Enum.count(counts, &(&1.encoding == :ucs2 and &1.segments > usual)), else: 0),
+      cost_micros: segments * Settings.price_micros(settings)
+    }
+  end
+
+  defp dearest(bodies, values), do: bodies |> Enum.map(&Segments.count(Template.render(&1, values))) |> Enum.max_by(& &1.segments)
+
   def announce(id), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:campaign, id})
 
   defp now, do: DateTime.utc_now(:second)
