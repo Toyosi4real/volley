@@ -41,13 +41,16 @@ defmodule Volley.Campaigns.Scheduler do
   After a restart: a message that was mid-send when the process died may or
   may not have reached the carrier. Sending it again could text someone
   twice, so it is marked failed and left for a person to judge. Campaigns
-  that were running carry on with what is still queued.
+  that were running carry on with what is still queued. A reply that was
+  waiting to be tried again certainly was not sent, and says so.
   """
   def recover do
     now = DateTime.utc_now(:second)
     {interrupted, _} = Repo.update_all(from(m in Message, where: m.status == "sending"), set: [status: "failed", error: "Interrupted by a restart: it may or may not have been sent", updated_at: now])
+    # A typed reply that was waiting for a busy carrier had its own process, which is gone.
+    {waiting, _} = Repo.update_all(from(m in Message, where: m.status == "queued" and m.kind != "campaign"), set: [status: "failed", error: "Not sent: Volley restarted while the carrier was busy", updated_at: now])
     running = Repo.all(from c in Campaign, where: c.status == "running", select: c.id)
     Enum.each(running, &Runner.start/1)
-    %{resumed: length(running), interrupted: interrupted}
+    %{resumed: length(running), interrupted: interrupted, unsent: waiting}
   end
 end

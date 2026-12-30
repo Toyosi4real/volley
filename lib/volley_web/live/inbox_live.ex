@@ -39,6 +39,7 @@ defmodule VolleyWeb.InboxLive do
   defp tick("sent"), do: "Sent"
   defp tick("sending"), do: "Sending…"
   defp tick("failed"), do: "Not delivered"
+  defp tick("queued"), do: "Carrier busy, trying again"
   defp tick(other), do: VolleyWeb.Format.status_label(other)
 
   def render(assigns) do

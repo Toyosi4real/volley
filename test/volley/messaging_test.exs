@@ -169,4 +169,16 @@ defmodule Volley.MessagingTest do
     for _ <- 1..2, do: assert_receive({:sms, _, _}, 1000)
     refute_receive {:sms, _, _}, 100
   end
+
+  test "a reply waiting for a busy carrier stays in the conversation, and a restart says it was not sent" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    {:ok, _} = Messaging.receive_inbound(c.phone, "Are you open?")
+    # what a restart finds: tried once, waiting for its second try
+    m = Repo.insert!(%Message{contact_id: c.id, direction: "outbound", kind: "reply", body: "Until six", status: "queued", attempts: 1, error: "503"})
+    assert [%{kind: "inbound"}, %{body: "Until six", status: "queued"}] = Messaging.thread(c.id)
+    assert [%{last: "Until six", last_direction: "outbound"}] = Messaging.conversations()
+
+    assert %{unsent: 1, interrupted: 0} = Volley.Campaigns.Scheduler.recover()
+    assert %{status: "failed", error: "Not sent: Volley restarted while the carrier was busy"} = Repo.get(Message, m.id)
+  end
 end

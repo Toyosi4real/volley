@@ -201,8 +201,8 @@ defmodule Volley.Messaging do
         where: not is_nil(c.last_inbound_at),
         order_by: [desc: c.last_inbound_at, desc: c.id],
         limit: ^Map.get(opts, :limit, 60),
-        select: %{contact: c, last: fragment("(SELECT body FROM messages m WHERE m.contact_id = ? AND m.status NOT IN ('queued','skipped','cancelled') ORDER BY m.id DESC LIMIT 1)", c.id),
-          last_direction: fragment("(SELECT direction FROM messages m WHERE m.contact_id = ? AND m.status NOT IN ('queued','skipped','cancelled') ORDER BY m.id DESC LIMIT 1)", c.id)}
+        select: %{contact: c, last: fragment("(SELECT body FROM messages m WHERE m.contact_id = ? AND (m.status NOT IN ('queued','skipped','cancelled') OR (m.status = 'queued' AND m.kind <> 'campaign')) ORDER BY m.id DESC LIMIT 1)", c.id),
+          last_direction: fragment("(SELECT direction FROM messages m WHERE m.contact_id = ? AND (m.status NOT IN ('queued','skipped','cancelled') OR (m.status = 'queued' AND m.kind <> 'campaign')) ORDER BY m.id DESC LIMIT 1)", c.id)}
 
     q = if Map.get(opts, :unread), do: from(c in q, where: c.unread > 0), else: q
     Repo.all(q)
@@ -210,8 +210,9 @@ defmodule Volley.Messaging do
 
   def unread_count, do: Repo.one(from c in Contact, where: c.unread > 0, select: count())
 
+  @doc "Everything said to and by one person. Campaign messages still in the queue are left out; a reply waiting to be tried again is not."
   def thread(contact_id) do
-    Repo.all(from m in Message, where: m.contact_id == ^contact_id and m.status not in ["queued", "skipped", "cancelled"], order_by: [asc: m.id], preload: [:campaign])
+    Repo.all(from m in Message, where: m.contact_id == ^contact_id and (m.status not in ["queued", "skipped", "cancelled"] or (m.status == "queued" and m.kind != "campaign")), order_by: [asc: m.id], preload: [:campaign])
   end
 
   def mark_read(contact_id) do
