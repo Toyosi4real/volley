@@ -20,30 +20,36 @@ defmodule Volley.Stats do
 
   @doc """
   Delivered and failed per day for the last `days` days in the given zone,
-  oldest first. Days are cut at the zone's current offset from UTC.
+  oldest first.
   """
-  def daily(days \\ 14, zone \\ "Etc/UTC") do
-    now = DateTime.utc_now()
-    local = case DateTime.shift_zone(now, zone) do {:ok, l} -> l; _ -> now end
-    offset = local.utc_offset + local.std_offset
-    shift = "#{offset} seconds"
-    today = DateTime.to_date(local)
-    first = Date.add(today, -(days - 1))
-    since = first |> DateTime.new!(~T[00:00:00], "Etc/UTC") |> DateTime.add(-offset)
+  def daily(days \\ 14, zone \\ "Etc/UTC", now \\ DateTime.utc_now()) do
+    today = now |> VolleyWeb.Format.local(zone) |> DateTime.to_date()
 
-    rows =
-      Repo.all(
-        from m in Message,
-          where: m.kind == "campaign" and m.sent_at >= ^since,
-          group_by: fragment("date(?, ?)", m.sent_at, ^shift),
-          select: {fragment("date(?, ?)", m.sent_at, ^shift), sum(fragment("CASE WHEN ? = 'failed' THEN 0 ELSE 1 END", m.status)), sum(fragment("CASE WHEN ? = 'failed' THEN 1 ELSE 0 END", m.status))}
-      )
-      |> Map.new(fn {d, ok, bad} -> {d, {ok || 0, bad || 0}} end)
+    # Each day runs from its own midnight to the next, so the day the clocks change is 23 or 25 hours long.
+    for i <- (days - 1)..0//-1 do
+      date = Date.add(today, -i)
+      {from, to} = {midnight(date, zone), midnight(Date.add(date, 1), zone)}
 
-    for i <- 0..(days - 1) do
-      date = Date.add(first, i)
-      {ok, bad} = Map.get(rows, Date.to_iso8601(date), {0, 0})
+      {ok, bad} =
+        Repo.one(
+          from m in Message,
+            where: m.kind == "campaign" and m.sent_at >= ^from and m.sent_at < ^to,
+            select: {filter(count(m.id), m.status != "failed"), filter(count(m.id), m.status == "failed")}
+        )
+
       %{date: date, delivered: ok, failed: bad}
     end
+  end
+
+  # In a few zones the clocks change at midnight itself, and the day starts at the first moment after.
+  defp midnight(date, zone) do
+    case DateTime.new(date, ~T[00:00:00], zone) do
+      {:ok, at} -> at
+      {:ambiguous, first, _} -> first
+      {:gap, _, after_gap} -> after_gap
+      {:error, _} -> DateTime.new!(date, ~T[00:00:00], "Etc/UTC")
+    end
+    |> DateTime.shift_zone!("Etc/UTC")
+    |> DateTime.truncate(:second)
   end
 end

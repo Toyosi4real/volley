@@ -67,4 +67,21 @@ defmodule Volley.StatsTest do
     assert on.("Africa/Lagos") == Date.utc_today()
     assert on.("America/New_York") == Date.add(Date.utc_today(), -1)
   end
+
+  test "a day keeps its own midnight when the clocks have changed since" do
+    {_, [m]} = sent(1)
+    now = ~U[2026-03-10 16:00:00Z]
+    on = fn at, zone ->
+      Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [sent_at: at])
+      Stats.daily(14, zone, now) |> Enum.find(&(&1.delivered == 1)) |> Map.fetch!(:date)
+    end
+
+    # New York moved to summer time on March 8. 04:30 UTC on the 7th was 23:30 on the 6th there.
+    assert on.(~U[2026-03-07 04:30:00Z], "America/New_York") == ~D[2026-03-06]
+    assert on.(~U[2026-03-07 05:00:00Z], "America/New_York") == ~D[2026-03-07]
+    assert on.(~U[2026-03-09 04:30:00Z], "America/New_York") == ~D[2026-03-09]
+    # In Havana the clocks go forward at midnight, so March 8 starts at 1am.
+    assert on.(~U[2026-03-08 05:00:00Z], "America/Havana") == ~D[2026-03-08]
+    assert on.(~U[2026-03-08 04:59:59Z], "America/Havana") == ~D[2026-03-07]
+  end
 end
