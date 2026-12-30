@@ -88,48 +88,70 @@ defmodule Volley.Campaigns.Runner do
 
   defp mono, do: System.monotonic_time(:millisecond)
 
+  # When people at the head of the queue turn out to be asleep or opted out,
+  # this many more are looked at in the same tick, up to @rounds times.
+  # Otherwise a slow campaign passes them at its sending pace, and everyone
+  # who could be texted now waits behind them.
+  @look_ahead 200
+  @rounds 10
+
   # Returns {messages handed to the carrier, whether more may be due right away}.
-  defp send_batch(campaign, allowed) do
+  defp send_batch(campaign, allowed), do: send_batch(campaign, allowed, allowed, 0, @rounds)
+
+  defp send_batch(campaign, allowed, limit, used, rounds) do
+    {sent, more?} = send_some(campaign, allowed - used, limit)
+    used = used + sent
+    if more? and used < allowed and rounds > 1, do: send_batch(campaign, allowed, @look_ahead, used, rounds - 1), else: {used, more?}
+  end
+
+  # Goes through the next `limit` due messages until `allowed` of them have been handed over.
+  defp send_some(campaign, allowed, limit) do
     now = DateTime.utc_now(:second)
     settings = Settings.all()
     window = Settings.quiet_window(settings)
     price = Settings.price_micros(settings)
 
-    due = from m in Message, where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now), order_by: m.id, limit: ^allowed, preload: [:contact]
+    due = from m in Message, where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now), order_by: m.id, limit: ^limit, preload: [:contact]
     # While an A/B test is undecided only the two test groups may be sent; everyone else is held.
     due = if AB.open?(campaign), do: from(m in due, where: m.ab_sample), else: due
     batch = Repo.all(due)
 
     used =
-      Enum.count(batch, fn m ->
-        zone = m.contact.timezone || settings["default_timezone"]
-
-        cond do
-          m.contact.status == "opted_out" ->
-            set(m, status: "skipped", error: "Opted out before this message was sent")
-            false
-
-          campaign.quiet_hours and match?({:wait, _}, QuietHours.check(DateTime.utc_now(), zone, window)) ->
-            {:wait, at} = QuietHours.check(DateTime.utc_now(), zone, window)
-            set(m, not_before: at)
-            false
-
-          true ->
-            # Claim it before calling the carrier, so no other process can send it too.
-            case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
-              {1, _} ->
-                m = %{m | attempts: m.attempts + 1, status: "sending"}
-                Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> Messaging.dispatch(m, m.contact.phone, price) end)
-                true
-
-              _ ->
-                false
-            end
-        end
+      Enum.reduce_while(batch, 0, fn m, used ->
+        used = if handle(m, campaign, settings, window, price, now), do: used + 1, else: used
+        {if(used < allowed, do: :cont, else: :halt), used}
       end)
 
     if batch != [], do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:progress, campaign.id})
-    {used, length(batch) == allowed}
+    {used, length(batch) == limit}
+  end
+
+  # Sends, holds or skips one message. True when it was handed to the carrier.
+  defp handle(m, campaign, settings, window, price, now) do
+    zone = m.contact.timezone || settings["default_timezone"]
+
+    cond do
+      m.contact.status == "opted_out" ->
+        set(m, status: "skipped", error: "Opted out before this message was sent")
+        false
+
+      campaign.quiet_hours and match?({:wait, _}, QuietHours.check(DateTime.utc_now(), zone, window)) ->
+        {:wait, at} = QuietHours.check(DateTime.utc_now(), zone, window)
+        set(m, not_before: at)
+        false
+
+      true ->
+        # Claim it before calling the carrier, so no other process can send it too.
+        case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
+          {1, _} ->
+            m = %{m | attempts: m.attempts + 1, status: "sending"}
+            Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> Messaging.dispatch(m, m.contact.phone, price) end)
+            true
+
+          _ ->
+            false
+        end
+    end
   end
 
   defp set(m, fields), do: Repo.update_all(from(x in Message, where: x.id == ^m.id), set: Keyword.put(fields, :updated_at, DateTime.utc_now(:second)))

@@ -302,4 +302,20 @@ defmodule Volley.CampaignsTest do
     assert Repo.get(Message, recent.id).status == "sending"
     assert %{restarted: 0, lost: 0} = Scheduler.watch(now)
   end
+
+  test "a slow campaign does not make people who can be texted now wait behind a crowd who are asleep" do
+    now = DateTime.utc_now()
+    minute = now.hour * 60 + now.minute
+    Settings.put("default_timezone", "Etc/UTC")
+    Settings.put("quiet_start", to_string(max(minute - 120, 0)))
+    Settings.put("quiet_end", to_string(min(minute + 120, 1440)))
+
+    {list, _} = list_with(400, "Night and day", %{timezone: "Etc/GMT+12"})
+    {:ok, awake} = Audience.create_contact(%{phone: "4155550900", timezone: "Etc/UTC"}, list.id)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 1, quiet_hours: true}))
+
+    phone = awake.phone
+    assert_receive {:sms, %{to: ^phone}, _}, 4000
+    assert {400, _} = Campaigns.waiting(c.id)
+  end
 end
