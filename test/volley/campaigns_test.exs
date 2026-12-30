@@ -286,9 +286,8 @@ defmodule Volley.CampaignsTest do
   test "a campaign whose process died is picked up again, and a send that was never answered does not hold it open" do
     {list, _} = list_with(4)
     {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 1}))
-    # as if it had crashed too often to be restarted
-    [{pid, _}] = Registry.lookup(Volley.Campaigns.Registry, c.id)
-    DynamicSupervisor.terminate_child(Volley.Campaigns.Supervisor, pid)
+    # as if it had crashed too often to be restarted: still "running", with no process
+    Runner.stop(c.id)
     refute Runner.running?(c.id)
     eventually(fn -> Campaigns.stats(c.id).sending == 0 end)
 
