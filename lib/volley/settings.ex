@@ -16,6 +16,9 @@ defmodule Volley.Settings do
     "help_reply" => "Reply STOP to unsubscribe. Msg & data rates may apply."
   }
 
+  # An automatic reply longer than this many parts is a mistake, or a campaign in the wrong place.
+  @reply_parts 3
+
   def defaults, do: @defaults
 
   def all do
@@ -73,7 +76,16 @@ defmodule Volley.Settings do
   defp check(k, v) when k in ["quiet_start", "quiet_end"], do: int(v, 0, 1440)
   defp check("price_micros", v), do: int(v, 0, 1_000_000)
   defp check("workspace", v), do: if(String.trim(to_string(v)) == "", do: {:error, "is needed"}, else: :ok)
-  defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"], do: if(String.trim(to_string(v)) == "", do: {:error, "is needed"}, else: :ok)
+  defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"] do
+    segments = Volley.Segments.count(String.trim(to_string(v))).segments
+
+    cond do
+      segments == 0 -> {:error, "Write a reply. Carriers expect one."}
+      segments > @reply_parts -> {:error, "Keep it to #{@reply_parts} parts: this is #{segments}, sent and paid for every time."}
+      true -> :ok
+    end
+  end
+
   defp check(_, _), do: :ok
 
   defp int(v, lo, hi) do

@@ -51,6 +51,25 @@ defmodule VolleyWeb.SettingsLive do
     end
   end
 
+  attr :name, :string, required: true
+  attr :words, :list, required: true
+  attr :s, :map, required: true
+  attr :errors, :map, required: true
+  attr :note, :string, default: nil
+
+  defp reply(assigns) do
+    assigns = assign(assigns, count: Volley.Segments.count(String.trim(assigns.s[assigns.name] || "")), error: assigns.errors[assigns.name])
+
+    ~H"""
+    <label class="field">
+      <span>When someone texts <code :for={w <- @words}>{String.upcase(w)}</code></span>
+      <textarea name={"s[#{@name}]"} rows="2" class={@error && "bad"} aria-invalid={@error && "true"} phx-debounce="150">{@s[@name]}</textarea>
+      <em :if={@error}>{@error}</em>
+      <small>{@note} <span :if={@count.segments > 0} id={"#{@name}-parts"}>{counted(@count.segments, "part", "parts")} each time{if @count.encoding == :ucs2, do: ", because it has characters outside the standard text alphabet"}.</span></small>
+    </label>
+    """
+  end
+
   def render(assigns) do
     tw = Volley.Carrier.Twilio.config()
     assigns = assign(assigns, simulated: Carrier.simulated?(), carrier: Carrier.label(), public_url: tw[:public_url], from: tw[:from])
@@ -97,9 +116,9 @@ defmodule VolleyWeb.SettingsLive do
           <section class="card pad">
             <h2>Automatic replies</h2>
             <p class="lede">Sent at once when someone texts a keyword. These keywords are fixed, because carriers require them.</p>
-            <label class="field"><span>When someone texts <code :for={w <- Enum.take(Keywords.stop_words(), 5)}>{String.upcase(w)}</code></span><textarea name="s[stop_reply]" rows="2" class={@errors["stop_reply"] && "bad"}>{@s["stop_reply"]}</textarea><small>They are opted out immediately and never texted again unless they text START.</small></label>
-            <label class="field"><span>When someone texts <code :for={w <- Enum.take(Keywords.start_words(), 3)}>{String.upcase(w)}</code></span><textarea name="s[start_reply]" rows="2" class={@errors["start_reply"] && "bad"}>{@s["start_reply"]}</textarea></label>
-            <label class="field"><span>When someone texts <code :for={w <- Keywords.help_words()}>{String.upcase(w)}</code></span><textarea name="s[help_reply]" rows="2" class={@errors["help_reply"] && "bad"}>{@s["help_reply"]}</textarea></label>
+            <.reply name="stop_reply" words={Enum.take(Keywords.stop_words(), 5)} s={@s} errors={@errors} note="They are opted out immediately and never texted again unless they text START." />
+            <.reply name="start_reply" words={Enum.take(Keywords.start_words(), 3)} s={@s} errors={@errors} />
+            <.reply name="help_reply" words={Keywords.help_words()} s={@s} errors={@errors} />
           </section>
 
           <div class="composer-actions"><span :if={@saved} class="saved"><.icon name="check" />Saved</span><button type="submit" class="btn primary">Save settings</button></div>

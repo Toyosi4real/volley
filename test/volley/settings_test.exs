@@ -32,4 +32,9 @@ defmodule Volley.SettingsTest do
     assert Settings.update(%{"quiet_start" => "1260"}) == :ok
     assert Settings.quiet_window() == {1260, 1320}
   end
+
+  test "an automatic reply has a sensible length, since it is paid for each time" do
+    assert Settings.update(%{"stop_reply" => String.duplicate("a", 459)}) == :ok
+    assert {:error, %{"stop_reply" => "Keep it to 3 parts: this is 4" <> _}} = Settings.update(%{"stop_reply" => String.duplicate("a", 460)})
+  end
 end

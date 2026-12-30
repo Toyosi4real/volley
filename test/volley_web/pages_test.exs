@@ -417,4 +417,14 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#reply") |> render_submit(%{"body" => "Yes?"})
     assert has_element?(view, "#reply-note[role=alert]", "exactly that a moment ago")
   end
+
+  test "settings show what each automatic reply costs in parts, and what is wrong with one", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/settings")
+    assert has_element?(view, "#stop_reply-parts", "1 part each time.")
+    view |> element("#settings") |> render_change(%{"s" => %{"stop_reply" => "Désolé — " <> String.duplicate("a", 70)}})
+    assert has_element?(view, "#stop_reply-parts", "2 parts each time, because")
+    html = view |> element("#settings") |> render_submit(%{"s" => %{"stop_reply" => " "}})
+    assert html =~ "Write a reply."
+    assert has_element?(view, "textarea[aria-invalid=true]")
+  end
 end
