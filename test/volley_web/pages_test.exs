@@ -259,5 +259,13 @@ defmodule VolleyWeb.PagesTest do
     assert Settings.get("default_timezone") == "Europe/Paris"
     assert Settings.quiet_window() == {600, 1110}
     assert Settings.price_micros() == 7500
+
+    # Midnight closes the day, and is still midnight when the page is opened and saved again.
+    view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_end_t" => "00:00"})})
+    assert Settings.quiet_window() == {600, 1440}
+    {:ok, view, html} = live(conn, "/settings")
+    assert html =~ "10am to midnight"
+    view |> element("#settings") |> render_submit()
+    assert Settings.quiet_window() == {600, 1440}
   end
 end

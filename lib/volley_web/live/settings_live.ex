@@ -15,13 +15,22 @@ defmodule VolleyWeb.SettingsLive do
 
   defp hhmm(min) do
     m = String.to_integer(min)
-    if m >= 1440, do: "23:59", else: "#{String.pad_leading(to_string(div(m, 60)), 2, "0")}:#{String.pad_leading(to_string(rem(m, 60)), 2, "0")}"
+    # The end of the day has no time of its own in a time field: midnight is written 00:00.
+    if m >= 1440, do: "00:00", else: "#{String.pad_leading(to_string(div(m, 60)), 2, "0")}:#{String.pad_leading(to_string(rem(m, 60)), 2, "0")}"
   end
 
   defp minutes(text) do
     case String.split(text || "", ":") do
       [h, m] -> with {h, ""} <- Integer.parse(h), {m, ""} <- Integer.parse(m), do: to_string(h * 60 + m), else: (_ -> "x")
       _ -> "x"
+    end
+  end
+
+  # As the end of the window 00:00 is the midnight that closes the day, not the one that opens it.
+  defp closing(text) do
+    case minutes(text) do
+      "0" -> "1440"
+      other -> other
     end
   end
 
@@ -34,7 +43,7 @@ defmodule VolleyWeb.SettingsLive do
         _ -> "x"
       end
 
-    update = params |> Map.drop(["price", "quiet_start_t", "quiet_end_t"]) |> Map.merge(%{"quiet_start" => minutes(params["quiet_start_t"]), "quiet_end" => minutes(params["quiet_end_t"]), "price_micros" => price})
+    update = params |> Map.drop(["price", "quiet_start_t", "quiet_end_t"]) |> Map.merge(%{"quiet_start" => minutes(params["quiet_start_t"]), "quiet_end" => closing(params["quiet_end_t"]), "price_micros" => price})
 
     case Settings.update(update) do
       :ok -> {:noreply, socket |> assign(s: form_values(Settings.all()), errors: %{}, saved: true, workspace: Settings.get("workspace"), zone: Settings.get("default_timezone")) |> put_flash(:info, "Settings saved.")}
