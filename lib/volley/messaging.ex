@@ -93,8 +93,17 @@ defmodule Volley.Messaging do
   A text from a person. Unknown senders become contacts. STOP and its
   relatives unsubscribe, START resubscribes, HELP gets the help text; each of
   those is answered automatically, START only for someone who had opted out.
+
+  `carrier_id` is the carrier's own id for the text. Carriers deliver a reply
+  again when they are not sure it arrived the first time; one already taken in
+  is returned as it is and nothing happens twice.
   """
-  def receive_inbound(from, body) when is_binary(body) do
+  def receive_inbound(from, body, carrier_id \\ nil) when is_binary(body) do
+    known = carrier_id && Repo.one(from m in Message, where: m.carrier_id == ^carrier_id and m.kind == "inbound", limit: 1)
+    if known, do: {:ok, known}, else: take_in(from, body, carrier_id)
+  end
+
+  defp take_in(from, body, carrier_id) do
     settings = Settings.all()
 
     with {:ok, phone} <- Phone.normalize(from, settings["default_country"]) do
@@ -111,7 +120,7 @@ defmodule Volley.Messaging do
         )
 
       {:ok, inbound} =
-        Repo.insert(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: body, segments: Segments.count(body).segments, status: "received"})
+        Repo.insert(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: body, segments: Segments.count(body).segments, status: "received", carrier_id: carrier_id})
 
       if source && is_nil(source.replied_at), do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
       Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])

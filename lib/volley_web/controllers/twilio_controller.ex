@@ -16,8 +16,8 @@ defmodule VolleyWeb.TwilioController do
 
   def status(conn, _), do: send_resp(conn, 204, "")
 
-  def inbound(conn, %{"From" => from, "Body" => body}) do
-    Volley.Messaging.receive_inbound(from, body)
+  def inbound(conn, %{"From" => from, "Body" => body} = params) do
+    Volley.Messaging.receive_inbound(from, body, params["MessageSid"])
     # An empty response: Volley sends any automatic reply itself.
     conn |> put_resp_content_type("text/xml") |> send_resp(200, "<Response></Response>")
   end

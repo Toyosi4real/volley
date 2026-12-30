@@ -88,4 +88,15 @@ defmodule VolleyWeb.WebhookTest do
     assert signed(conn, "/webhooks/twilio/status?ref=#{m.id}", %{"MessageStatus" => "delivered"}).status == 404
     assert Repo.get(Message, m.id).status == "sent"
   end
+
+  test "a reply Twilio delivers twice is taken in once, and START after it still counts", %{conn: conn, contact: contact} do
+    say = fn body, sid -> assert signed(conn, "/webhooks/twilio/inbound", %{"From" => contact.phone, "Body" => body, "MessageSid" => sid}).status == 200 end
+    say.("STOP", "SMin1")
+    say.("START", "SMin2")
+    # The first one again: it must not undo what they said since.
+    say.("STOP", "SMin1")
+
+    assert %{status: "subscribed", unread: 2} = Audience.get_contact(contact.id)
+    assert ["STOP", "START"] = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(contact.id), do: b)
+  end
 end
