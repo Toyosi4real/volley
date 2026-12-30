@@ -17,7 +17,7 @@ defmodule Volley.AudienceTest do
     mapping = Volley.Csv.guess_mapping(headers)
     plan = Audience.plan_import(rows, mapping)
 
-    assert %{new: 3, existing: 0, duplicate: 1, invalid: 2} = plan
+    assert %{new: 3, existing: 0, duplicate: 1, invalid: 2, lost_zones: ["Mars/Olympus"]} = plan
     assert Audience.count_contacts() == 0
     assert [%{line: 5, why: "too short"}, %{line: 6, why: "contains letters or symbols"}] = Enum.filter(plan.entries, &(&1.kind == :invalid))
     assert [%{line: 4, phone: "+14155550101"}] = Enum.filter(plan.entries, &(&1.kind == :duplicate))

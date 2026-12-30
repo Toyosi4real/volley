@@ -203,7 +203,8 @@ defmodule Volley.Audience do
   Returns counts and the rows themselves: `new`, `existing` (already a
   contact; added to the list and blanks filled in, never overwritten),
   `duplicate` (the same number earlier in this file) and `invalid`.
-  `suppressed` counts the new ones who opted out before their contact was
+  `lost_zones` lists time zones that could not be made out; those people get
+  the workspace's. `suppressed` counts the new ones who opted out before their contact was
   deleted: they are imported, and stay opted out.
   """
   def plan_import(rows, mapping, country \\ nil) do
@@ -220,7 +221,7 @@ defmodule Volley.Audience do
             if MapSet.member?(seen, phone) do
               {%{line: line, kind: :duplicate, phone: phone, raw: raw, why: "same number as an earlier row"}, seen}
             else
-              {%{line: line, kind: :new, phone: phone, raw: raw, attrs: attrs(row, mapping)}, MapSet.put(seen, phone)}
+              {%{line: line, kind: :new, phone: phone, raw: raw, attrs: attrs(row, mapping), lost_zone: lost_zone(row, mapping)}, MapSet.put(seen, phone)}
             end
 
           {:error, why} ->
@@ -249,21 +250,27 @@ defmodule Volley.Audience do
       duplicate: Map.get(counts, :duplicate, 0),
       invalid: Map.get(counts, :invalid, 0),
       opted_out: Enum.count(entries, &Map.get(&1, :opted_out, false)),
-      suppressed: Enum.count(entries, &Map.get(&1, :suppressed, false))
+      suppressed: Enum.count(entries, &Map.get(&1, :suppressed, false)),
+      lost_zones: for(%{lost_zone: z} when z != nil <- entries, do: z)
     }
+  end
+
+  # What the time zone column says, when it says something nobody can make out.
+  defp lost_zone(row, mapping) do
+    with i when is_integer(i) <- mapping[:timezone], text when text not in [nil, ""] <- Enum.at(row, i), :error <- Volley.QuietHours.parse_zone(text), do: text, else: (_ -> nil)
   end
 
   defp attrs(row, mapping) do
     get = fn key -> with i when is_integer(i) <- Map.get(mapping, key), v when is_binary(v) and v != "" <- Enum.at(row, i), do: String.slice(v, 0, 200), else: (_ -> nil) end
 
-    zone = get.(:timezone)
+    zone = with z when is_binary(z) <- get.(:timezone), {:ok, name} <- Volley.QuietHours.parse_zone(z), do: name, else: (_ -> nil)
 
     %{
       first_name: get.(:first_name),
       last_name: get.(:last_name),
       email: get.(:email),
       company: get.(:company),
-      timezone: if(zone && Volley.QuietHours.valid_zone?(zone), do: zone),
+      timezone: zone,
       tags: (get.(:tags) || "") |> String.split(~r/[,;|]/, trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
     }
   end

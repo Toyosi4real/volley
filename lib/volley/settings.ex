@@ -32,7 +32,7 @@ defmodule Volley.Settings do
 
   @doc "Checks and saves a map of settings. Returns `:ok` or `{:error, %{key => message}}`."
   def update(params) do
-    params = Map.take(params, Map.keys(@defaults))
+    params = params |> Map.take(Map.keys(@defaults)) |> name_zone()
     errors = Enum.reduce(params, %{}, fn {k, v}, acc -> case check(k, v) do :ok -> acc; {:error, m} -> Map.put(acc, k, m) end end)
 
     # A change to one end of the sending window is checked against the other end as it is stored.
@@ -57,6 +57,16 @@ defmodule Volley.Settings do
       {:error, errors}
     end
   end
+
+  # "Pacific" and "america/chicago" are saved under the zone's proper name.
+  defp name_zone(%{"default_timezone" => text} = params) do
+    case Volley.QuietHours.parse_zone(text) do
+      {:ok, zone} -> %{params | "default_timezone" => zone}
+      :error -> params
+    end
+  end
+
+  defp name_zone(params), do: params
 
   defp check("default_timezone", v), do: if(Volley.QuietHours.valid_zone?(v), do: :ok, else: {:error, "is not a known time zone, e.g. America/Chicago"})
   defp check("default_country", v), do: if(v in Volley.Phone.countries(), do: :ok, else: {:error, "is not supported"})

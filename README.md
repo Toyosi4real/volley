@@ -24,6 +24,8 @@ screen updates live as messages go out.
   it will do before saving: how many are new, already known, repeated in the file, or cannot be texted, and why.
 - Numbers are normalised to international form (`(415) 555-0123` and `+1 415 555 0123` are the same person),
   so nobody is imported twice.
+- Time zones are read as people write them (`America/Chicago`, `Pacific Time`, `EST`), and ones that cannot be
+  made out are pointed out before the import, because sending hours depend on them.
 - Lists, tags, search by name, company or number.
 
 **Campaigns**

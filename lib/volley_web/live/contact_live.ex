@@ -351,6 +351,10 @@ defmodule VolleyWeb.ContactLive do
             <div class={@import.plan.duplicate > 0 && "warn"}><strong>{num(@import.plan.duplicate)}</strong><span>repeated in the file</span></div>
             <div class={@import.plan.invalid > 0 && "bad"}><strong>{num(@import.plan.invalid)}</strong><span>cannot be texted</span></div>
           </div>
+          <p class="hint" id="lost-zones" :if={@import.plan.lost_zones != []}>
+            <strong>{counted(length(@import.plan.lost_zones), "row has a time zone", "rows have a time zone")} Volley does not know</strong>, such as “{hd(@import.plan.lost_zones)}”.
+            Sending hours will use the workspace's, {@zone}, for {if length(@import.plan.lost_zones) == 1, do: "this person", else: "these people"}. To fix that first, write zones like America/Chicago or Pacific in the file.
+          </p>
           <p class="hint" :if={@import.plan.suppressed > 0}>{counted(@import.plan.suppressed, "new contact", "new contacts")} opted out before being deleted. {if @import.plan.suppressed == 1, do: "They are", else: "They are all"} imported as opted out and will not be texted.</p>
           <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
           <div :if={@import.plan.invalid + @import.plan.duplicate > 0} class="problem-rows">

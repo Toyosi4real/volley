@@ -8,6 +8,8 @@ defmodule Volley.SettingsTest do
     assert Settings.update(%{"workspace" => " Acme ", "colour" => "red"}) == :ok
     assert Settings.get("workspace") == "Acme"
     refute Map.has_key?(Settings.all(), "colour")
+    assert Settings.update(%{"default_timezone" => "Pacific Time"}) == :ok
+    assert Settings.get("default_timezone") == "America/Los_Angeles"
   end
 
   test "each value is checked, and nothing is saved when any of them is wrong" do

@@ -213,6 +213,26 @@ defmodule Volley.PureTest do
     end
   end
 
+  describe "time zones as people write them" do
+    test "common names and abbreviations are understood, and follow daylight saving" do
+      for {text, zone} <- [
+            {"Eastern Time (US & Canada)", "America/New_York"},
+            {"EST", "America/New_York"},
+            {"Pacific Standard Time", "America/Los_Angeles"},
+            {"pst", "America/Los_Angeles"},
+            {"US Central", "America/Chicago"},
+            {"america/new_york", "America/New_York"},
+            {" America/New York ", "America/New_York"},
+            {"Europe/Paris", "Europe/Paris"},
+            {"US/Pacific", "America/Los_Angeles"},
+            {"utc", "UTC"}
+          ],
+          do: assert({text, QuietHours.parse_zone(text)} == {text, {:ok, zone}})
+
+      for text <- ["Mars/Olympus", "", "tomorrow", nil], do: assert(QuietHours.parse_zone(text) == :error)
+    end
+  end
+
   describe "quiet hours" do
     @window {9 * 60, 20 * 60}
 

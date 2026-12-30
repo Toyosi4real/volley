@@ -49,6 +49,39 @@ defmodule Volley.QuietHours do
   def valid_zone?(zone) when is_binary(zone), do: match?({:ok, _}, DateTime.now(zone, Tz.TimeZoneDatabase))
   def valid_zone?(_), do: false
 
+  # What people and CRMs write instead of a zone's proper name. The short ones
+  # come before the zones of the same name: "EST" exists, but as five hours
+  # behind all year, an hour wrong for New York every summer.
+  @spoken %{
+    "eastern" => "America/New_York", "est" => "America/New_York", "edt" => "America/New_York", "et" => "America/New_York",
+    "central" => "America/Chicago", "cst" => "America/Chicago", "cdt" => "America/Chicago", "ct" => "America/Chicago",
+    "mountain" => "America/Denver", "mst" => "America/Denver", "mdt" => "America/Denver", "mt" => "America/Denver",
+    "arizona" => "America/Phoenix",
+    "pacific" => "America/Los_Angeles", "pst" => "America/Los_Angeles", "pdt" => "America/Los_Angeles", "pt" => "America/Los_Angeles",
+    "alaska" => "America/Anchorage", "akst" => "America/Anchorage", "akdt" => "America/Anchorage",
+    "hawaii" => "Pacific/Honolulu", "hawaiian" => "Pacific/Honolulu", "hst" => "Pacific/Honolulu"
+  }
+
+  @doc """
+  A time zone as people write it, as its proper name: `Eastern Time (US & Canada)`,
+  `PST` and `america/new york` are all understood. `:error` if it is not.
+  """
+  @spec parse_zone(String.t()) :: {:ok, String.t()} | :error
+  def parse_zone(text) when is_binary(text) do
+    text = String.trim(text)
+    spoken = text |> String.downcase() |> String.replace(~r/\(.*?\)|\b(time|standard|daylight|us|usa)\b|[^a-z ]/, " ") |> String.trim()
+    joined = String.replace(text, ~r/\s+/, "_")
+    titled = Regex.replace(~r/[a-z]+/i, joined, &String.capitalize/1)
+
+    cond do
+      zone = @spoken[spoken] -> {:ok, zone}
+      zone = Enum.find([joined, titled, String.upcase(joined)], &valid_zone?/1) -> {:ok, zone}
+      true -> :error
+    end
+  end
+
+  def parse_zone(_), do: :error
+
   @doc "Minutes from midnight as a clock time: 540 is `9am`, 1230 is `8:30pm`. 1440, the end of the day, is `midnight`."
   def format_minutes(1440), do: "midnight"
 

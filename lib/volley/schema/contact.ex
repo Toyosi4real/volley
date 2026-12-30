@@ -26,10 +26,19 @@ defmodule Volley.Contact do
     |> normalize_phone(country)
     |> validate_length(:first_name, max: 80)
     |> validate_length(:last_name, max: 80)
-    |> validate_change(:timezone, fn :timezone, zone ->
-      if Volley.QuietHours.valid_zone?(zone), do: [], else: [timezone: "is not a known time zone"]
-    end)
+    |> name_zone()
     |> unique_constraint(:phone, message: "is already one of your contacts")
+  end
+
+  defp name_zone(changeset) do
+    with zone when is_binary(zone) <- get_change(changeset, :timezone) do
+      case Volley.QuietHours.parse_zone(zone) do
+        {:ok, name} -> put_change(changeset, :timezone, name)
+        :error -> add_error(changeset, :timezone, "is not a known time zone")
+      end
+    else
+      _ -> changeset
+    end
   end
 
   defp normalize_phone(changeset, country) do
