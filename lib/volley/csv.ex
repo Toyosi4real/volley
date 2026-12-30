@@ -13,7 +13,11 @@ defmodule Volley.Csv do
   @spec parse(binary) :: {:ok, [[String.t()]]} | {:error, String.t()}
   def parse(data) when is_binary(data) do
     with {:ok, text} <- to_utf8(data) do
-      rows(text, separator(text), "", [], [], 1)
+      # "sep=;" on a line of its own is an instruction to Excel, not a row.
+      case Regex.run(~r/\Asep=([,;\t])(?:\r\n|\r|\n)/i, text) do
+        [line, <<sep>>] -> rows(binary_part(text, byte_size(line), byte_size(text) - byte_size(line)), sep, "", [], [], 2)
+        nil -> rows(text, separator(text), "", [], [], 1)
+      end
     end
   end
 
@@ -57,9 +61,9 @@ defmodule Volley.Csv do
 
   defp not_text, do: {:error, "the file is not text; save it as CSV UTF-8 and try again"}
 
-  @doc "Guesses the separator from the first line."
+  @doc "Guesses the separator from the first line, leaving out what is inside quotes."
   def separator(data) do
-    line = data |> String.split(~r/\r\n?|\n/, parts: 2) |> hd()
+    line = Regex.replace(~r/"[^"]*"/, data |> String.split(~r/\r\n?|\n/, parts: 2) |> hd(), "")
     Enum.max_by([?,, ?;, ?\t], fn c -> line |> String.to_charlist() |> Enum.count(&(&1 == c)) end)
   end
 

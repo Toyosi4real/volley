@@ -170,6 +170,14 @@ defmodule Volley.PureTest do
     test "semicolons and tabs are recognised from the header" do
       assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("a;b\n1;2\n")
       assert {:ok, [["a", "b"], ["1,5", "2"]]} = Csv.parse("a\tb\n1,5\t2")
+      # one inside a quoted header says nothing about the file
+      assert {:ok, [["Name, first, last", "phone"], ["Amara", "415"]]} = Csv.parse("\"Name, first, last\";phone\nAmara;415")
+    end
+
+    test "Excel's own separator line is obeyed, not imported" do
+      assert {:ok, [["name", "phone"], ["Okafor; Amara", "415"]]} = Csv.parse("sep=;\r\nname;phone\r\n\"Okafor; Amara\";415\r\n")
+      assert {:ok, [["name", "note"], ["Amara", "a;b;c"]]} = Csv.parse("SEP=,\nname,note\nAmara,a;b;c")
+      assert {:error, "a quoted value opened on line 3 is never closed"} = Csv.parse("sep=,\na,b\n\"oops,2")
     end
 
     test "an unclosed quote and non-text files are refused with a reason" do
