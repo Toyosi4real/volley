@@ -120,7 +120,7 @@ defmodule Volley.Demo do
 
         if roll < reply_rate + 0.015 do
           stop? = roll < 0.015
-          Repo.update_all(from(m in Message, where: m.id == ^mid), set: [replied_at: at])
+          if not stop?, do: Repo.update_all(from(m in Message, where: m.id == ^mid), set: [replied_at: at])
           Repo.insert!(%Message{campaign_id: campaign.id, contact_id: cid, direction: "inbound", kind: "inbound", body: if(stop?, do: "STOP", else: Enum.random(["YES", "Yes", "Yes please", "YES", "How many do I have?", "Thanks!"])), segments: 1, status: "received", inserted_at: at, updated_at: at})
           Repo.update_all(from(c in Contact, where: c.id == ^cid), set: [last_inbound_at: at, unread: if(stop?, do: 0, else: 1)])
           if stop?, do: Repo.update_all(from(c in Contact, where: c.id == ^cid), set: [status: "opted_out", opted_out_at: at, opt_out_source: "campaign:#{campaign.id}"])
@@ -171,7 +171,7 @@ defmodule Volley.Demo do
       stop? = :rand.uniform() < 0.16
       at = DateTime.add(at, 30 + :rand.uniform(5400))
       text = if stop?, do: "STOP", else: Enum.random(@replies)
-      Repo.update_all(from(m in Message, where: m.id == ^mid), set: [replied_at: at])
+      if not stop?, do: Repo.update_all(from(m in Message, where: m.id == ^mid), set: [replied_at: at])
       Repo.insert!(%Message{campaign_id: campaign.id, contact_id: cid, direction: "inbound", kind: "inbound", body: text, segments: 1, status: "received", inserted_at: at, updated_at: at})
       unread = if days_ago <= 3 and not stop? and :rand.uniform() < 0.5, do: 1, else: 0
       Repo.update_all(from(c in Contact, where: c.id == ^cid), set: [last_inbound_at: at, unread: unread])

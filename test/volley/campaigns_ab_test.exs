@@ -290,7 +290,7 @@ defmodule Volley.CampaignsABTest do
 
     assert %{"a" => %{"replies" => 2, "opted_out" => 2, "base" => 4}, "b" => %{"replies" => 0, "opted_out" => 0}} = AB.figures(c.id)
     # the campaign's own count of replies still includes every kind
-    assert %{replied: 3, opted_out: 2} = Campaigns.stats(c.id)
+    assert %{replied: 2, opted_out: 2} = Campaigns.stats(c.id)
     Campaigns.cancel(Campaigns.get(c.id))
   end
 

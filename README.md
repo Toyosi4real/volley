@@ -31,7 +31,8 @@ screen updates live as messages go out.
   count of characters and message parts. It warns when one curly quote or emoji would cut a part from 160
   characters to 70, when a merge field has no fallback, and when the message does not say how to opt out.
 - Send now or schedule. A confirmation shows the audience, pace, sending hours and estimated cost first.
-- A live report: sent, delivered, replied, failed and opted out; throughput for the last minute; why
+- A live report: sent, delivered, replied, failed and opted out (someone who only wrote STOP counts as opted
+  out, not as a reply); throughput for the last minute; why
   messages failed; and every recipient with their status.
 - Pause, resume, cancel, and change the pace while it is sending.
 

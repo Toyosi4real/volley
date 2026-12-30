@@ -13,7 +13,7 @@ defmodule Volley.Campaigns.AB do
   a restart in the middle of a test picks up exactly where it stopped.
   """
   import Ecto.Query
-  alias Volley.{Repo, Campaign, Message, Contact, ABTest, Template, Segments, Keywords, Campaigns}
+  alias Volley.{Repo, Campaign, Message, Contact, ABTest, Template, Segments, Keywords, Messaging, Campaigns}
 
   @open ["testing", "waiting", "undecided"]
 
@@ -157,7 +157,7 @@ defmodule Volley.Campaigns.AB do
           where: i.campaign_id == ^id and i.kind == "inbound",
           select: {m.variant, i.contact_id, i.body}
       )
-      |> Enum.reject(fn {_, _, body} -> Keywords.classify(body) == :stop end)
+      |> Enum.reject(fn {_, _, body} -> Keywords.classify(Messaging.words(body)) == :stop end)
       |> Enum.uniq_by(fn {_, contact_id, _} -> contact_id end)
       |> Enum.frequencies_by(&elem(&1, 0))
 

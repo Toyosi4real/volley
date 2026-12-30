@@ -108,6 +108,9 @@ defmodule Volley.Messaging do
   defp with_media(body, n) when n in [nil, 0], do: body
   defp with_media(body, n), do: String.trim("#{body}\n[#{if n == 1, do: "1 picture or file", else: "#{n} pictures or files"} attached, not shown here]")
 
+  @doc "What the person wrote, without the note about pictures added to a stored reply."
+  def words(body), do: String.replace(body, ~r/\n?\[[\w ]+ attached, not shown here\]\z/, "")
+
   defp take_in(from, body, opts) do
     settings = Settings.all()
 
@@ -127,10 +130,14 @@ defmodule Volley.Messaging do
       {:ok, inbound} =
         Repo.insert(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: with_media(body, opts[:media]), segments: Segments.count(body).segments, status: "received", carrier_id: opts[:id]})
 
-      if source && is_nil(source.replied_at), do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
+      keyword = Keywords.classify(body)
+
+      # An opt-out is counted as one, not as a reply as well: a campaign that
+      # drives people away should not look like one that gets them talking.
+      if source && is_nil(source.replied_at) && keyword != :stop, do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
       Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])
 
-      case Keywords.classify(body) do
+      case keyword do
         :stop ->
           # Confirmed once: someone already opted out who says STOP again is sent nothing more.
           if Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword")), do: auto_reply(contact, settings["stop_reply"], settings)

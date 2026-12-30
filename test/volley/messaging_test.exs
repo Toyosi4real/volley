@@ -29,7 +29,7 @@ defmodule Volley.MessagingTest do
     contact = Audience.get_contact(contact.id)
     assert %{status: "opted_out", opt_out_source: source, unread: 1} = contact
     assert source == "campaign:#{c.id}"
-    assert %{replied: 1, opted_out: 1} = Campaigns.stats(c.id)
+    assert %{replied: 0, opted_out: 1} = Campaigns.stats(c.id)
     assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "one more thing")
     refute_receive {:sms, _, _}, 100
 
