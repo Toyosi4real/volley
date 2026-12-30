@@ -15,7 +15,8 @@ defmodule Volley.Campaigns.Runner do
   alias Volley.Campaigns.AB
 
   @tick 100
-  @idle_tick 1000
+  # With nothing due, how long until the queue is looked at again. The tests shorten it.
+  @idle_tick Application.compile_env(:volley, :idle_tick_ms, 1000)
 
   def start(id), do: DynamicSupervisor.start_child(Volley.Campaigns.Supervisor, {__MODULE__, id})
 

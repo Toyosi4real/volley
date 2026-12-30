@@ -49,7 +49,7 @@ defmodule Volley.CampaignsABTest do
     c = Campaigns.get(c.id)
     assert c.status == "running"
     assert DateTime.diff(c.ab_decide_at, DateTime.utc_now()) in 3500..3600
-    Process.sleep(1200)
+    Process.sleep(200)
     assert texts() == []
 
     # Six of B's ten write back; one of A's asks to stop, which is not a reply in A's favour.
@@ -122,7 +122,7 @@ defmodule Volley.CampaignsABTest do
     wait_over(c)
     phase(c, "undecided")
 
-    Process.sleep(1200)
+    Process.sleep(200)
     assert texts() == []
     c = Campaigns.get(c.id)
     assert %{status: "running", ab_winner: nil, ab_result: %{"outcome" => "too_little"}} = c
@@ -172,7 +172,7 @@ defmodule Volley.CampaignsABTest do
     {list, _} = list_with(8, "Night owls", %{timezone: "Etc/GMT+12"})
     {:ok, c} = Campaigns.launch(ab_campaign(list, %{ab_sample_percent: 50, quiet_hours: true}))
     eventually(fn -> match?({4, _}, Campaigns.waiting(c.id)) end)
-    Process.sleep(1200)
+    Process.sleep(200)
     assert %{ab_phase: "testing", ab_decide_at: nil, status: "running"} = Campaigns.get(c.id)
     assert texts() == []
     assert AB.held(c.id) == 4
@@ -193,7 +193,7 @@ defmodule Volley.CampaignsABTest do
     phase(c, "waiting")
     {:ok, c} = Campaigns.pause(Campaigns.get(c.id))
     wait_over(c)
-    Process.sleep(1200)
+    Process.sleep(200)
     assert %{ab_phase: "waiting", status: "paused"} = Campaigns.get(c.id)
     assert length(texts()) == 8
     {:ok, c} = Campaigns.resume(Campaigns.get(c.id))
@@ -213,7 +213,7 @@ defmodule Volley.CampaignsABTest do
     Runner.stop(c.id)
     group(c, "b") |> reply("Yes please")
     assert %{resumed: 1, interrupted: 0} = Scheduler.recover()
-    Process.sleep(1200)
+    Process.sleep(200)
     assert %{ab_phase: "waiting", ab_decide_at: at} = Campaigns.get(c.id)
     assert at == before.ab_decide_at
     assert {Enum.map(group(c, "a"), & &1.contact_id), Enum.map(group(c, "b"), & &1.contact_id)} == groups
