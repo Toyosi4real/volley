@@ -143,4 +143,13 @@ defmodule Volley.AudienceTest do
     {:ok, headers, rows} = Audience.read_csv("Name,WhatsApp\nAmara,4155550101\nLiam,4155550102")
     assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
   end
+
+  test "importing someone again adds the file's tags to the ones they have" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550101", tags: ["vip", "2025"]})
+    {:ok, other} = Audience.create_contact(%{phone: "4155550102", tags: ["kept"]})
+    {:ok, headers, rows} = Audience.read_csv("phone,tags\n4155550101,\"spring, vip\"\n4155550102,\n")
+    rows |> Audience.plan_import(Audience.guess_mapping(headers, rows)) |> Audience.run_import()
+    assert Audience.get_contact(c.id).tags == ["vip", "2025", "spring"]
+    assert Audience.get_contact(other.id).tags == ["kept"]
+  end
 end

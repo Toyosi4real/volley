@@ -356,7 +356,7 @@ defmodule VolleyWeb.ContactLive do
             Sending hours will use the workspace's, {@zone}, for {if length(@import.plan.lost_zones) == 1, do: "this person", else: "these people"}. To fix that first, write zones like America/Chicago or Pacific in the file.
           </p>
           <p class="hint" :if={@import.plan.suppressed > 0}>{counted(@import.plan.suppressed, "new contact", "new contacts")} opted out before being deleted. {if @import.plan.suppressed == 1, do: "They are", else: "They are all"} imported as opted out and will not be texted.</p>
-          <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
+          <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in, and tags are added to theirs.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
           <div :if={@import.plan.invalid + @import.plan.duplicate > 0} class="problem-rows">
             <h3>Rows that will be left out</h3>
             <table class="table tight">

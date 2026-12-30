@@ -300,6 +300,8 @@ defmodule Volley.Audience do
         )
       end
 
+      add_tags(for %{kind: :existing, attrs: %{tags: [_ | _] = tags}} = e <- plan.entries, into: %{}, do: {e.phone, tags})
+
       if list_id do
         phones = for %{kind: k, phone: p} <- plan.entries, k in [:new, :existing], do: p
         ids = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: c.id))
@@ -311,6 +313,16 @@ defmodule Volley.Audience do
 
     Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
     %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
+  end
+
+  # Tags add up: a contact keeps the ones they have and gains the file's.
+  defp add_tags(by_phone) do
+    for phones <- by_phone |> Map.keys() |> Enum.chunk_every(500),
+        {id, phone, have} <- Repo.all(from c in Contact, where: c.phone in ^phones, select: {c.id, c.phone, c.tags}),
+        both = Enum.uniq(have ++ by_phone[phone]),
+        both != have do
+      Repo.update_all(from(c in Contact, where: c.id == ^id), set: [tags: both])
+    end
   end
 
   @max_rows 200_000
