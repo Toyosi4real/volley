@@ -51,9 +51,17 @@ defmodule Volley.Carrier.Twilio do
       {:ok, %{status: status, body: %{"sid" => sid}}} when status in 200..299 -> {:ok, sid}
       {:ok, %{status: status}} when status == 429 or status >= 500 -> {:error, :transient, "Twilio answered #{status}"}
       {:ok, %{status: status, body: body}} -> {:error, :permanent, explain(status, body)}
-      {:error, error} -> {:error, :transient, "Could not reach Twilio: #{Exception.message(error)}"}
+      {:error, error} -> unreachable(error)
     end
   end
+
+  # Failures to connect at all: Twilio cannot have seen the message.
+  @never_connected [:econnrefused, :nxdomain, :ehostunreach, :enetunreach, :enetdown, :eaddrnotavail]
+
+  # A connection lost or silent after the request went out is different. Twilio
+  # may well have taken the message, and trying again could text someone twice.
+  defp unreachable(%{reason: reason} = error) when reason in @never_connected, do: {:error, :transient, "Could not reach Twilio: #{Exception.message(error)}"}
+  defp unreachable(error), do: {:error, :permanent, "Twilio did not answer, so this may or may not have been sent: #{Exception.message(error)}"}
 
   defp explain(_status, %{"message" => message, "code" => code}), do: "#{message} (Twilio #{code})" |> String.slice(0, 240)
   defp explain(status, _), do: "Twilio refused the message (#{status})"

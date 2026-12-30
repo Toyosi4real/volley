@@ -95,7 +95,14 @@ defmodule Volley.TwilioTest do
       assert {:error, :transient, "Twilio answered 503"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
     end
 
-    test "a dropped connection is worth another try" do
+    test "no answer after the message was handed over is not tried again: it may have been sent" do
+      for reason <- [:timeout, :closed] do
+        answer_with(&Req.Test.transport_error(&1, reason))
+        assert {:error, :permanent, "Twilio did not answer, so this may or may not have been sent" <> _} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
+      end
+    end
+
+    test "a connection that was never made is worth another try" do
       answer_with(&Req.Test.transport_error(&1, :econnrefused))
       assert {:error, :transient, "Could not reach Twilio" <> _} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
     end
