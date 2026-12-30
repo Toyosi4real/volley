@@ -16,17 +16,25 @@ import Config
 #
 # Alternatively, you can use `mix phx.gen.release` to generate a `bin/server`
 # script that automatically sets the env var above.
-if System.get_env("PHX_SERVER") do
+# A variable that is there but empty, as `NAME=` in an env file or a compose file leaves it, counts as not set.
+env = fn name ->
+  case String.trim(System.get_env(name) || "") do
+    "" -> nil
+    value -> value
+  end
+end
+
+if env.("PHX_SERVER") do
   config :volley, VolleyWeb.Endpoint, server: true
 end
 
 config :volley, VolleyWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+  http: [port: String.to_integer(env.("PORT") || "4000")]
 
 # Twilio is used only when all three are set; otherwise the built-in simulator stands in.
-with sid when is_binary(sid) <- System.get_env("TWILIO_ACCOUNT_SID"),
-     token when is_binary(token) <- System.get_env("TWILIO_AUTH_TOKEN"),
-     from when is_binary(from) <- System.get_env("TWILIO_FROM"),
+with sid when is_binary(sid) <- env.("TWILIO_ACCOUNT_SID"),
+     token when is_binary(token) <- env.("TWILIO_AUTH_TOKEN"),
+     from when is_binary(from) <- env.("TWILIO_FROM"),
      true <- config_env() != :test do
   config :volley, carrier: Volley.Carrier.Twilio
 
@@ -34,16 +42,18 @@ with sid when is_binary(sid) <- System.get_env("TWILIO_ACCOUNT_SID"),
     account_sid: sid,
     auth_token: token,
     from: from,
-    public_url: System.get_env("PUBLIC_URL")
+    public_url: env.("PUBLIC_URL")
 end
 
-if user = System.get_env("VOLLEY_USER") do
-  config :volley, :basic_auth,
-    username: user,
-    password: System.get_env("VOLLEY_PASSWORD") || raise("VOLLEY_PASSWORD is needed with VOLLEY_USER")
+case {env.("VOLLEY_USER"), env.("VOLLEY_PASSWORD")} do
+  {nil, nil} -> :ok
+  # Half a login is a mistake. Starting anyway would leave the console open to anyone.
+  {nil, _} -> raise "VOLLEY_USER is needed with VOLLEY_PASSWORD"
+  {_, nil} -> raise "VOLLEY_PASSWORD is needed with VOLLEY_USER"
+  {user, password} -> config :volley, :basic_auth, username: user, password: password
 end
 
-if path = System.get_env("VOLLEY_DB") do
+if path = env.("VOLLEY_DB") do
   config :volley, Volley.Repo, database: path
 end
 
@@ -64,7 +74,7 @@ end
 
 if config_env() == :prod do
   database_path =
-    System.get_env("DATABASE_PATH") ||
+    env.("DATABASE_PATH") ||
       raise """
       environment variable DATABASE_PATH is missing.
       For example: /etc/volley/volley.db
@@ -72,7 +82,7 @@ if config_env() == :prod do
 
   config :volley, Volley.Repo,
     database: database_path,
-    pool_size: String.to_integer(System.get_env("POOL_SIZE") || "5")
+    pool_size: String.to_integer(env.("POOL_SIZE") || "5")
 
   # The secret key base is used to sign/encrypt cookies and other secrets.
   # A default value is used in config/dev.exs and config/test.exs but you
@@ -80,15 +90,15 @@ if config_env() == :prod do
   # to check this value into version control, so we use an environment
   # variable instead.
   secret_key_base =
-    System.get_env("SECRET_KEY_BASE") ||
+    env.("SECRET_KEY_BASE") ||
       raise """
       environment variable SECRET_KEY_BASE is missing.
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host = env.("PHX_HOST") || "example.com"
 
-  config :volley, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+  config :volley, :dns_cluster_query, env.("DNS_CLUSTER_QUERY")
 
   config :volley, VolleyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
