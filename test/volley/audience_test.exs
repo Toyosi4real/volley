@@ -122,4 +122,10 @@ defmodule Volley.AudienceTest do
     assert Audience.lists() == []
     assert Audience.count_contacts() == 3
   end
+
+  test "a problem row is pointed out by the number the spreadsheet shows, blank rows and all" do
+    {:ok, headers, rows} = Audience.read_csv("name,phone\n\n\"Two\nlines\",4155550101\n,,\nBad,555\n")
+    plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers))
+    assert [%{line: 5, raw: "555"}] = Enum.filter(plan.entries, &(&1.kind == :invalid))
+  end
 end

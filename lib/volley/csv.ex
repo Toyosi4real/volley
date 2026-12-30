@@ -12,6 +12,21 @@ defmodule Volley.Csv do
 
   @spec parse(binary) :: {:ok, [[String.t()]]} | {:error, String.t()}
   def parse(data) when is_binary(data) do
+    with {:ok, rows} <- parse_numbered(data), do: {:ok, Enum.map(rows, &elem(&1, 1))}
+  end
+
+  @doc """
+  The rows with something in them, each with the row number a spreadsheet
+  shows for it: blank rows count, and a line break inside a cell does not.
+  """
+  @spec parse_numbered(binary) :: {:ok, [{pos_integer, [String.t()]}]} | {:error, String.t()}
+  def parse_numbered(data) when is_binary(data) do
+    with {:ok, rows} <- read(data) do
+      {:ok, for({row, n} <- Enum.with_index(rows, 1), Enum.any?(row, &(&1 != "")), do: {n, row})}
+    end
+  end
+
+  defp read(data) do
     with {:ok, text} <- to_utf8(data) do
       # "sep=;" on a line of its own is an instruction to Excel, not a row.
       case Regex.run(~r/\Asep=([,;\t])(?:\r\n|\r|\n)/i, text) do
@@ -97,10 +112,7 @@ defmodule Volley.Csv do
   defp quoted(<<c::utf8, rest::binary>>, field, line), do: quoted(rest, field <> <<c::utf8>>, line)
   defp quoted(<<>>, _field, _line), do: :error
 
-  defp push(acc, reversed_row) do
-    row = reversed_row |> Enum.reverse() |> Enum.map(&String.trim/1)
-    if Enum.all?(row, &(&1 == "")), do: acc, else: [row | acc]
-  end
+  defp push(acc, reversed_row), do: [reversed_row |> Enum.reverse() |> Enum.map(&String.trim/1) | acc]
 
   @doc """
   Suggests which column holds which contact field, from the header names.

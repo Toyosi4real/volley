@@ -323,7 +323,7 @@ defmodule VolleyWeb.ContactLive do
               </select>
               <small class="sample">{case @import.mapping[field] do
                 nil -> " "
-                i -> @import.rows |> Enum.take(3) |> Enum.map(&Enum.at(&1, i)) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
+                i -> @import.rows |> Enum.take(3) |> Enum.map(fn {_, row} -> Enum.at(row, i) end) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
               end}</small>
             </label>
           </div>

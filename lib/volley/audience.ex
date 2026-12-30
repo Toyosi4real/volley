@@ -197,7 +197,7 @@ defmodule Volley.Audience do
   # ---- import ----
 
   @doc """
-  Reads rows against a column mapping (`%{phone: 0, first_name: 1, ...}`) and
+  Reads numbered rows (from `read_csv/1`) against a column mapping (`%{phone: 0, first_name: 1, ...}`) and
   sorts them into what would happen, without writing anything.
 
   Returns counts and the rows themselves: `new`, `existing` (already a
@@ -212,8 +212,7 @@ defmodule Volley.Audience do
 
     {entries, _seen} =
       rows
-      |> Enum.with_index(2)
-      |> Enum.map_reduce(MapSet.new(), fn {row, line}, seen ->
+      |> Enum.map_reduce(MapSet.new(), fn {line, row}, seen ->
         raw = Enum.at(row, phone_col) || ""
 
         case Phone.normalize(raw, country) do
@@ -307,14 +306,14 @@ defmodule Volley.Audience do
     %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
   end
 
-  @doc "Parses CSV text into headers and rows."
+  @doc "Parses CSV text into headers and rows, each row with its number in the file: `{2, [\"Amara\", …]}`."
   def read_csv(data) do
-    with {:ok, rows} <- Csv.parse(data) do
+    with {:ok, rows} <- Csv.parse_numbered(data) do
       case rows do
         [] -> {:error, "the file is empty"}
         [_only] -> {:error, "the file has a header row but no contacts under it"}
-        [headers | rest] when length(rest) > 200_000 -> {:error, "the file has #{length(rest)} rows; the limit is 200,000 (#{length(headers)} columns)"}
-        [headers | rest] -> {:ok, headers, rest}
+        [{_, headers} | rest] when length(rest) > 200_000 -> {:error, "the file has #{length(rest)} rows; the limit is 200,000 (#{length(headers)} columns)"}
+        [{_, headers} | rest] -> {:ok, headers, rest}
       end
     end
   end
