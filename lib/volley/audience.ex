@@ -88,6 +88,9 @@ defmodule Volley.Audience do
     opts |> contacts_query() |> limit(^limit) |> offset(^offset) |> Repo.all()
   end
 
+  @doc "A query for the ids of the contacts a search finds, for use inside another query."
+  def matching_ids(term), do: %{q: term} |> contacts_query() |> exclude(:order_by) |> select([c], c.id)
+
   defp contacts_query(opts) do
     q = from c in Contact, order_by: [desc: c.id]
 

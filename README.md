@@ -79,6 +79,7 @@ screen updates live as messages go out.
 **Inbox**
 - Conversations with everyone who wrote back, each reply credited to the campaign it answers, unread
   counts, and replies sent from the same number.
+- Search by person or by anything said in a conversation.
 
 ## Run it
 

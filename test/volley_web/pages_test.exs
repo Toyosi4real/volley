@@ -372,4 +372,23 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/campaigns/#{mine.id}")
     refute has_element?(view, "#stop-reason")
   end
+
+  test "the inbox reaches back past its first page, and finds a conversation by person or by what was said", %{conn: conn} do
+    {_, contacts} = list_with(45)
+    for {c, i} <- Enum.with_index(contacts), do: {:ok, _} = Messaging.receive_inbound(c.phone, if(i == 0, do: "Is the blue kayak back?", else: "Thanks #{i}"))
+    # the first one is the oldest: same second or not, order it so
+    Repo.update_all(Ecto.Query.from(c in Volley.Contact, where: c.id == ^hd(contacts).id), set: [last_inbound_at: ~U[2026-01-01 10:00:00Z]])
+
+    {:ok, view, html} = live(conn, "/inbox")
+    refute html =~ "blue kayak"
+    html = view |> element("button", "Show older") |> render_click()
+    assert html =~ "blue kayak"
+    refute has_element?(view, "button", "Show older")
+
+    search = fn q -> view |> element("#inbox-search") |> render_change(%{"q" => q}) end
+    assert search.("KAYAK") =~ "Person1<"
+    refute search.("kayak") =~ "Person2<"
+    assert search.("person44") =~ "Thanks 43"
+    assert search.("zebra") =~ "Nothing found"
+  end
 end

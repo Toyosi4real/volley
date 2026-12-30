@@ -2,9 +2,11 @@ defmodule VolleyWeb.InboxLive do
   use VolleyWeb, :live_view
   alias Volley.{Messaging, Audience, Segments}
 
+  @page 40
+
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "inbox")
-    {:ok, assign(socket, page_title: "Inbox", only_unread: false, draft: "", reload_pending: false, send_error: nil)}
+    {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", reload_pending: false, send_error: nil)}
   end
 
   def handle_params(params, _uri, socket) do
@@ -20,7 +22,9 @@ defmodule VolleyWeb.InboxLive do
 
   def handle_info(_, socket), do: {:noreply, VolleyWeb.Nav.soon(socket, 250)}
 
-  def handle_event("toggle-unread", _, socket), do: {:noreply, socket |> assign(only_unread: not socket.assigns.only_unread) |> load()}
+  def handle_event("toggle-unread", _, socket), do: {:noreply, socket |> assign(only_unread: not socket.assigns.only_unread, limit: @page) |> load()}
+  def handle_event("search", %{"q" => q}, socket), do: {:noreply, socket |> assign(q: q, limit: @page) |> load()}
+  def handle_event("more", _, socket), do: {:noreply, socket |> assign(limit: socket.assigns.limit + @page) |> load()}
   def handle_event("draft", %{"body" => body}, socket), do: {:noreply, assign(socket, draft: body, send_error: nil)}
 
   def handle_event("send", %{"body" => body}, socket) do
@@ -32,7 +36,10 @@ defmodule VolleyWeb.InboxLive do
 
   defp load(socket) do
     contact = socket.assigns.contact && Audience.get_contact(socket.assigns.contact.id)
-    assign(socket, contact: contact, conversations: Messaging.conversations(%{unread: socket.assigns.only_unread}), thread: if(contact, do: Messaging.thread(contact.id), else: []))
+    a = socket.assigns
+    # One more than is shown, to know whether there are more.
+    found = Messaging.conversations(%{unread: a.only_unread, q: a.q, limit: a.limit + 1})
+    assign(socket, contact: contact, conversations: Enum.take(found, a.limit), more?: length(found) > a.limit, thread: if(contact, do: Messaging.thread(contact.id), else: []))
   end
 
   defp tick("delivered"), do: "Delivered"
@@ -55,6 +62,10 @@ defmodule VolleyWeb.InboxLive do
             <h1>Inbox</h1>
             <button type="button" class={["chip", @only_unread && "on"]} phx-click="toggle-unread" aria-pressed={to_string(@only_unread)}>Unread{if @unread > 0, do: " · #{@unread}"}</button>
           </header>
+          <form id="inbox-search" phx-change="search" phx-submit="search" class="search">
+            <.icon name="search" />
+            <input type="search" name="q" value={@q} placeholder="Search people and messages" phx-debounce="200" aria-label="Search conversations" />
+          </form>
           <ul class="convo-list" :if={@conversations != []}>
             <li :for={c <- @conversations} class={@contact && @contact.id == c.contact.id && "on"}>
               <.link patch={~p"/inbox/#{c.contact.id}"}>
@@ -66,8 +77,10 @@ defmodule VolleyWeb.InboxLive do
                 <time>{ago(c.contact.last_inbound_at)}</time>
               </.link>
             </li>
+            <li :if={@more?} class="convo-more"><button type="button" class="btn" phx-click="more">Show older conversations</button></li>
           </ul>
-          <.empty :if={@conversations == []} icon="inbox" title={if @only_unread, do: "Nothing unread", else: "No conversations yet"} body={if @only_unread, do: "You have read every reply.", else: "Replies to your campaigns arrive here, and you can answer them one to one."} />
+          <.empty :if={@conversations == [] and @q != ""} icon="search" title="Nothing found" body={"No #{if @only_unread, do: "unread "}conversation mentions “#{@q}”."} />
+          <.empty :if={@conversations == [] and @q == ""} icon="inbox" title={if @only_unread, do: "Nothing unread", else: "No conversations yet"} body={if @only_unread, do: "You have read every reply.", else: "Replies to your campaigns arrive here, and you can answer them one to one."} />
         </aside>
 
         <section class="thread" :if={@contact}>

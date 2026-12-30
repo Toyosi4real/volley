@@ -263,7 +263,17 @@ defmodule Volley.Messaging do
           last_direction: fragment("(SELECT direction FROM messages m WHERE m.contact_id = ? AND (m.status NOT IN ('queued','skipped','cancelled') OR (m.status = 'queued' AND m.kind <> 'campaign')) ORDER BY m.id DESC LIMIT 1)", c.id)}
 
     q = if Map.get(opts, :unread), do: from(c in q, where: c.unread > 0), else: q
-    Repo.all(q)
+    q |> matching(opts |> Map.get(:q, "") |> String.trim()) |> Repo.all()
+  end
+
+  defp matching(q, ""), do: q
+
+  # By who they are, or by anything they or the workspace said to each other.
+  defp matching(q, term) do
+    people = Audience.matching_ids(term)
+    like = "%" <> String.replace(term, ~r/[%_\\]/, "") <> "%"
+    said = from m in Message, where: m.kind != "campaign" and like(m.body, ^like), select: m.contact_id
+    from c in q, where: c.id in subquery(people) or c.id in subquery(said)
   end
 
   def unread_count, do: Repo.one(from c in Contact, where: c.unread > 0, select: count())
