@@ -403,4 +403,18 @@ defmodule VolleyWeb.PagesTest do
     refute has_element?(view, "#reply")
     assert %{status: "opted_out", opt_out_source: "manual"} = Audience.get_contact(c.id)
   end
+
+  test "a conversation can be followed without seeing it: who said what, what is unread, and why a reply was refused", %{conn: conn} do
+    {_, [c, other]} = list_with(2)
+    {:ok, _} = Messaging.receive_inbound(c.phone, "Hello?")
+    {:ok, _} = Messaging.receive_inbound(other.phone, "Hi")
+    {:ok, view, _} = live(conn, "/inbox/#{c.id}")
+    assert has_element?(view, "#thread-body[role=log] .msg.inbound .sr", "Person1:")
+    assert has_element?(view, "#reply-box[aria-label='Reply to Person1']")
+    assert has_element?(view, ".convo-list a[aria-current=true]", "Person1")
+    assert has_element?(view, ".convo-list a:not([aria-current]) .sr", "unread")
+    view |> element("#reply") |> render_submit(%{"body" => "Yes?"})
+    view |> element("#reply") |> render_submit(%{"body" => "Yes?"})
+    assert has_element?(view, "#reply-note[role=alert]", "exactly that a moment ago")
+  end
 end

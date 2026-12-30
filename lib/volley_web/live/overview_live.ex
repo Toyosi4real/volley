@@ -108,7 +108,7 @@ defmodule VolleyWeb.OverviewLive do
               <.link navigate={~p"/inbox/#{c.contact.id}"}>
                 <span class="avatar">{initials(c.contact)}</span>
                 <span class="convo-text">
-                  <strong>{contact_name(c.contact)}<i :if={c.contact.unread > 0} class="unread-dot"></i></strong>
+                  <strong>{contact_name(c.contact)}<i :if={c.contact.unread > 0} class="unread-dot"><span class="sr">unread</span></i></strong>
                   <small>{if c.last_direction == "outbound", do: "You: "}{c.last}</small>
                 </span>
                 <time>{ago(c.contact.last_inbound_at)}</time>

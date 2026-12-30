@@ -77,10 +77,10 @@ defmodule VolleyWeb.InboxLive do
           </form>
           <ul class="convo-list" :if={@conversations != []}>
             <li :for={c <- @conversations} class={@contact && @contact.id == c.contact.id && "on"}>
-              <.link patch={~p"/inbox/#{c.contact.id}"}>
+              <.link patch={~p"/inbox/#{c.contact.id}"} aria-current={@contact && @contact.id == c.contact.id && "true"}>
                 <span class="avatar">{initials(c.contact)}</span>
                 <span class="convo-text">
-                  <strong>{contact_name(c.contact)}<i :if={c.contact.unread > 0} class="unread-dot"></i></strong>
+                  <strong>{contact_name(c.contact)}<i :if={c.contact.unread > 0} class="unread-dot"><span class="sr">unread</span></i></strong>
                   <small>{if c.last_direction == "outbound", do: "You: "}{c.last}</small>
                 </span>
                 <time>{ago(c.contact.last_inbound_at)}</time>
@@ -103,12 +103,13 @@ defmodule VolleyWeb.InboxLive do
             <.pill status={@contact.status} />
             <button :if={@contact.status == "subscribed"} type="button" class="btn small" phx-click="ask-opt-out"><.icon name="ban" />Opt out</button>
           </header>
-          <div class="thread-body" id="thread-body" phx-hook="Bottom" data-count={length(@thread)}>
+          <div class="thread-body" id="thread-body" phx-hook="Bottom" data-count={length(@thread)} role="log" aria-label={"Messages with #{contact_name(@contact)}"} tabindex="0">
             <div :for={day <- @days}>
               <div class="day"><span>{day(hd(day).inserted_at, @zone)}</span></div>
               <div :for={m <- day} id={"t-#{m.id}"} class={["msg", m.direction]}>
                 <div :if={m.kind == "campaign"} class="from-campaign"><.icon name="campaigns" />{(m.campaign && m.campaign.name) || "Campaign"}</div>
                 <div :if={m.kind == "auto"} class="from-campaign"><.icon name="bolt" />Automatic reply</div>
+                <span class="sr">{if m.direction == "inbound", do: contact_name(@contact), else: "You"}:</span>
                 <div class={["bubble", if(m.direction == "inbound", do: "in", else: "out"), m.status == "failed" && "failed"]}>{m.body}</div>
                 <small>
                   {clock(m.inserted_at, @zone)}<span :if={m.direction == "outbound"}> · {tick(m.status)}</span>
@@ -122,9 +123,9 @@ defmodule VolleyWeb.InboxLive do
             <span><strong>{contact_name(@contact)} has opted out.</strong> Nothing can be sent to this number unless they text START.</span>
           </div>
           <form :if={@contact.status != "opted_out"} id="reply" class="reply" phx-change="draft" phx-submit="send">
-            <textarea id="reply-box" name="body" rows="2" placeholder={"Reply to #{@contact.first_name || "this person"}…"} phx-hook="Reply" phx-debounce="100" maxlength="1500">{@draft}</textarea>
+            <textarea id="reply-box" name="body" rows="2" placeholder={"Reply to #{@contact.first_name || "this person"}…"} phx-hook="Reply" phx-debounce="100" maxlength="1500" aria-label={"Reply to #{contact_name(@contact)}"} aria-describedby="reply-note">{@draft}</textarea>
             <div class="reply-foot">
-              <span class={["muted", @send_error && "err"]}>{@send_error || if(@count.units == 0, do: "Enter to send, Shift+Enter for a new line", else: "#{@count.units} characters · #{@count.segments} #{if @count.segments == 1, do: "part", else: "parts"}#{if @count.encoding == :ucs2, do: " · Unicode"}")}</span>
+              <span id="reply-note" class={["muted", @send_error && "err"]} role={@send_error && "alert"}>{@send_error || if(@count.units == 0, do: "Enter to send, Shift+Enter for a new line", else: "#{@count.units} characters · #{@count.segments} #{if @count.segments == 1, do: "part", else: "parts"}#{if @count.encoding == :ucs2, do: " · Unicode"}")}</span>
               <button type="submit" class="btn primary" disabled={String.trim(@draft) == ""}>Send<.icon name="arrow" /></button>
             </div>
           </form>
