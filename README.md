@@ -53,7 +53,8 @@ screen updates live as messages go out.
 
 **Rules it keeps**
 - **Opt-outs are final.** STOP (or STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, OPTOUT, REVOKE) unsubscribes the sender at once
-  and is answered once. They are skipped by every later campaign, including one already in progress, and
+  and is answered once. So does a keyword that is repeated or said politely ("STOP STOP", "please stop") and a
+  plain request such as "stop texting me" or "remove me"; "please stop by on Friday" does not. They are skipped by every later campaign, including one already in progress, and
   cannot be texted from the inbox. START brings them back; HELP gets an answer.
 - **Sending hours.** A campaign can be held to a daily window (9am to 8pm by default) in each recipient's
   own time zone. People outside it wait until their morning, daylight saving included.

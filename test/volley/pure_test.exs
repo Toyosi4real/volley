@@ -233,10 +233,23 @@ defmodule Volley.PureTest do
       assert Keywords.classify("Unsubscribe!") == :stop
       assert Keywords.classify("opt out") == :stop
       assert Keywords.classify("please stop by on Friday") == :none
-      assert Keywords.classify("stop texting me") == :none
+      assert Keywords.classify("thanks, see you at the end of the month") == :none
       assert Keywords.classify("START") == :start
       assert Keywords.classify("Help") == :help
       assert Keywords.classify("") == :none
+    end
+
+    test "an opt-out is understood when it is repeated, polite, or a phrase that can mean nothing else" do
+      for body <- ["STOP STOP STOP", "Stop!! stop!!", "please stop", "Stop, please.", "STOP. Thank you", "pls unsubscribe now", "Stop texting me", "stop texting me please", "Remove me from your list", "DON’T TEXT ME", "Do not text me.", "unsubscribe me"] do
+        assert Keywords.classify(body) == :stop, body
+      end
+
+      for body <- ["please", "thank you", "can't stop thinking about those boots", "stop by tomorrow?", "don't stop", "please call me", "Yes please"] do
+        refute Keywords.classify(body) == :stop, body
+      end
+
+      # Opting back in is never guessed at: it takes the keyword alone.
+      assert Keywords.classify("start please") == :none
     end
   end
 end
