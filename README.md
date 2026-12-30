@@ -189,12 +189,12 @@ and releases them in one transaction, so a crash leaves the test either open or 
 mix test
 ```
 
-118 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
+172 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
 across daylight-saving changes, the token bucket, settings, import, opt-out and opt-in, receipts, retries,
 the rate limit measured against the clock, pause, resume and cancel, recovery after a restart, scheduling,
 A/B tests (group sizes, Fisher's exact test against published values, a clear winner, a tie, too little
 data, asking a person, and a pause, a restart and a cancel in the middle of a test),
-the overview's numbers, the Twilio signature against Twilio's published examples, the Twilio adapter against
+CSV downloads, the environment variables, the overview's numbers, the Twilio signature against Twilio's published examples, the Twilio adapter against
 a stand-in server, the webhooks, and every page.
 
 ## Limits

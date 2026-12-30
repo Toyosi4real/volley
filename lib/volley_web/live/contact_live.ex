@@ -73,7 +73,22 @@ defmodule VolleyWeb.ContactLive do
   def handle_event("new-list", %{"list" => params}, socket) do
     case Audience.create_list(params) do
       {:ok, list} -> {:noreply, socket |> assign(modal: nil, list_id: list.id) |> put_flash(:info, "List created. Import contacts into it, or add them one by one.") |> load()}
-      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs))}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
+    end
+  end
+
+  def handle_event("edit-list", _, socket) do
+    case Enum.find(socket.assigns.lists, &(&1.id == socket.assigns.list_id)) do
+      nil -> {:noreply, load(socket)}
+      l -> {:noreply, assign(socket, modal: "edit-list", form_errors: %{}, form: %{"name" => l.name, "description" => l.description})}
+    end
+  end
+
+  def handle_event("save-list", %{"list" => params}, socket) do
+    case Audience.update_list(socket.assigns.list_id, params) do
+      {:ok, _} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "List saved.") |> load()}
+      {:error, :gone} -> {:noreply, socket |> assign(modal: nil, list_id: nil) |> put_flash(:error, "That list has been deleted.") |> load()}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
     end
   end
 
@@ -196,6 +211,19 @@ defmodule VolleyWeb.ContactLive do
   defp upload_error(:too_many_files), do: "Choose one file at a time."
   defp upload_error(_), do: "That file could not be uploaded."
 
+  attr :submit, :string, required: true
+  attr :form, :map, required: true
+  attr :errors, :map, required: true
+
+  defp list_form(assigns) do
+    ~H"""
+    <form id="list-form" phx-submit={@submit} class="form" autocomplete="off">
+      <label class="field"><span>Name</span><input type="text" name="list[name]" value={@form["name"]} maxlength="80" required class={@errors["name"] && "bad"} aria-invalid={@errors["name"] && "true"} phx-mounted={JS.focus()} /><em :if={@errors["name"]}>That name {@errors["name"]}.</em></label>
+      <label class="field"><span>Description</span><input type="text" name="list[description]" value={@form["description"]} maxlength="160" placeholder="Where these contacts came from and what they agreed to" /></label>
+    </form>
+    """
+  end
+
   def render(assigns) do
     assigns = assign(assigns, current: Enum.find(assigns.lists, &(&1.id == assigns.list_id)))
 
@@ -225,6 +253,7 @@ defmodule VolleyWeb.ContactLive do
         </aside>
 
         <section class="card">
+          <p :if={@current && @current.description not in [nil, ""]} class="list-note">{@current.description}</p>
           <div class="toolbar">
             <form id="contact-search" phx-change="search" phx-submit="search" class="search">
               <.icon name="search" />
@@ -235,6 +264,7 @@ defmodule VolleyWeb.ContactLive do
             </div>
             <div class="toolbar-end" :if={@current}>
               <.link navigate={~p"/campaigns/new?list=#{@current.id}"} class="btn small"><.icon name="campaigns" />Send to this list</.link>
+              <button class="icon-btn" phx-click="edit-list" aria-label="Rename or describe this list" title="Rename or describe this list"><.icon name="edit" /></button>
               <button class="icon-btn" phx-click="ask-delete-list" aria-label="Delete this list" title="Delete this list"><.icon name="trash" /></button>
             </div>
           </div>
@@ -289,11 +319,13 @@ defmodule VolleyWeb.ContactLive do
       </.modal>
 
       <.modal :if={@modal == "list"} id="list" title="New list" sub="A list is the audience of a campaign." on_close={JS.push("close")}>
-        <form id="list-form" phx-submit="new-list" class="form" autocomplete="off">
-          <label class="field"><span>Name</span><input type="text" name="list[name]" maxlength="80" required class={@form_errors["name"] && "bad"} phx-mounted={JS.focus()} /><em :if={@form_errors["name"]}>That name {@form_errors["name"]}.</em></label>
-          <label class="field"><span>Description</span><input type="text" name="list[description]" maxlength="160" placeholder="Where these contacts came from and what they agreed to" /></label>
-        </form>
+        <.list_form submit="new-list" form={@form} errors={@form_errors} />
         <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="list-form" type="submit">Create list</button></:footer>
+      </.modal>
+
+      <.modal :if={@modal == "edit-list" and @current} id="edit-list" title={"Edit “#{@current.name}”"} sub="Campaigns and reports that use it show the new name." on_close={JS.push("close")}>
+        <.list_form submit="save-list" form={@form} errors={@form_errors} />
+        <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="list-form" type="submit">Save</button></:footer>
       </.modal>
 
       <.modal :if={@ask_list} id="ask-list" title={"Delete “#{@current && @current.name}”?"} on_close={JS.push("close")}>

@@ -463,4 +463,18 @@ defmodule VolleyWeb.PagesTest do
     assert importing |> element("button", "Import 1 contact") |> render_click() =~ "deleted in the meantime"
     assert Audience.count_contacts() == 0
   end
+
+  test "a list can be renamed and described, but not take another list's name", %{conn: conn} do
+    {:ok, list} = Audience.create_list(%{name: "Leeds"})
+    {:ok, _} = Audience.create_list(%{name: "VIP"})
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element(".list-item", "Leeds") |> render_click()
+    view |> element("button[phx-click=edit-list]") |> render_click()
+    assert has_element?(view, "#list-form input[value=Leeds]")
+    save = fn p -> view |> element("#list-form") |> render_submit(%{"list" => p}) end
+    assert save.(%{"name" => "VIP"}) =~ "already used by another list"
+    save.(%{"name" => "Leads", "description" => "Asked for offers at the March show"})
+    assert has_element?(view, ".list-note", "March show")
+    assert %{name: "Leads"} = Audience.get_list(list.id)
+  end
 end

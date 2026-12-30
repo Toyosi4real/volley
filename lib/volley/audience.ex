@@ -29,6 +29,13 @@ defmodule Volley.Audience do
 
   def create_list(attrs), do: %ContactList{} |> ContactList.changeset(attrs) |> Repo.insert()
 
+  def update_list(id, attrs) do
+    case Repo.get(ContactList, id) do
+      nil -> {:error, :gone}
+      list -> list |> ContactList.changeset(attrs) |> Repo.update()
+    end
+  end
+
   def delete_list(id) do
     case Repo.get(ContactList, id) do
       nil -> :ok
