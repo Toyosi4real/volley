@@ -150,4 +150,23 @@ defmodule Volley.MessagingTest do
     for _ <- 1..4, do: assert_receive({:sms, _, _})
     refute_receive {:sms, _, _}, 50
   end
+
+  test "a reply waiting for a busy carrier is dropped when the person opts out or is deleted meanwhile" do
+    {:ok, out} = Audience.create_contact(%{phone: "4155550150"})
+    {:ok, gone} = Audience.create_contact(%{phone: "4155550151"})
+
+    # The carrier is busy the first time, and by the time it is asked again things have changed.
+    Fake.setup(self(), fn %{to: to} ->
+      if to == out.phone, do: Audience.opt_out(out, "manual"), else: Audience.delete_contact(gone.id)
+      {:error, :transient, "503"}
+    end)
+
+    {:ok, m} = Messaging.send_reply(out, "still there?")
+    m = eventually(fn -> x = Repo.get(Message, m.id); x.status == "failed" && x end)
+    assert %{attempts: 1, error: "Not sent: they opted out while this was waiting to go"} = m
+    {:ok, _} = Messaging.send_reply(gone, "still there?")
+
+    for _ <- 1..2, do: assert_receive({:sms, _, _}, 1000)
+    refute_receive {:sms, _, _}, 100
+  end
 end

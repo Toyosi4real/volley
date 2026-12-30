@@ -168,11 +168,26 @@ defmodule Volley.Messaging do
     case dispatch(m, phone, price) do
       {:retry, wait} ->
         Process.sleep(wait * direct_retry_unit())
-        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [status: "sending"], inc: [attempts: 1])
-        direct_loop(%{m | attempts: m.attempts + 1}, phone, price)
+        if claim_retry(m), do: direct_loop(%{m | attempts: m.attempts + 1}, phone, price)
 
       _ ->
         :ok
+    end
+  end
+
+  # Things may have changed during the wait: nothing goes to someone who has
+  # opted out since (the confirmation of that opt-out aside), and a contact
+  # deleted meanwhile has taken the message with them.
+  defp claim_retry(m) do
+    contact = Audience.get_contact(m.contact_id)
+
+    if contact && contact.status == "opted_out" && m.kind == "reply" do
+      Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "failed", error: "Not sent: they opted out while this was waiting to go", updated_at: now()])
+      changed(m)
+      false
+    else
+      {n, _} = Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now()], inc: [attempts: 1])
+      n == 1
     end
   end
 
