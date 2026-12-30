@@ -35,7 +35,8 @@ defmodule VolleyWeb.ExportTest do
     Audience.delete_contact(a.id)
     {:ok, headers, rows} = Audience.read_csv(conn1.resp_body)
     rows |> Audience.plan_import(Audience.guess_mapping(headers, rows)) |> Audience.run_import()
-    assert %{first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"} = Audience.get_contact_by_phone("+14155550101")
+    assert Audience.get_contact_by_phone("+14155550102").status == "opted_out"
+    assert %{status: "subscribed", first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"} = Audience.get_contact_by_phone("+14155550101")
   end
 
   test "a list longer than one page comes out whole and in order", %{conn: conn} do

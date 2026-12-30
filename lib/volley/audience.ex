@@ -254,9 +254,14 @@ defmodule Volley.Audience do
   `lost_zones` lists time zones that could not be made out; those people get
   the workspace's. `suppressed` counts the new ones who opted out before their contact was
   deleted: they are imported, and stay opted out.
+
+  A person the file marks as opted out (its `:opt_out` column, or everyone
+  with the option `:all_opted_out`) is opted out here too, new or not, even if
+  only one of several rows with their number says so. `marked_out` counts them.
   """
-  def plan_import(rows, mapping, country \\ nil) do
-    country = country || Settings.get("default_country")
+  def plan_import(rows, mapping, opts \\ []) do
+    country = opts[:country] || Settings.get("default_country")
+    out? = fn row -> opts[:all_opted_out] == true or opted_out_cell?(mapping[:opt_out] && Enum.at(row, mapping[:opt_out])) end
     phone_col = Map.fetch!(mapping, :phone)
 
     {entries, _seen} =
@@ -267,9 +272,9 @@ defmodule Volley.Audience do
         case Phone.normalize(raw, country) do
           {:ok, phone} ->
             if MapSet.member?(seen, phone) do
-              {%{line: line, kind: :duplicate, phone: phone, raw: raw, why: "same number as an earlier row"}, seen}
+              {%{line: line, kind: :duplicate, phone: phone, raw: raw, why: "same number as an earlier row", out: out?.(row)}, seen}
             else
-              {%{line: line, kind: :new, phone: phone, raw: raw, attrs: attrs(row, mapping), lost_zone: lost_zone(row, mapping)}, MapSet.put(seen, phone)}
+              {%{line: line, kind: :new, phone: phone, raw: raw, attrs: attrs(row, mapping), lost_zone: lost_zone(row, mapping), out: out?.(row)}, MapSet.put(seen, phone)}
             end
 
           {:error, why} ->
@@ -299,9 +304,19 @@ defmodule Volley.Audience do
       invalid: Map.get(counts, :invalid, 0),
       opted_out: Enum.count(entries, &Map.get(&1, :opted_out, false)),
       suppressed: Enum.count(entries, &Map.get(&1, :suppressed, false)),
+      marked_out: for(%{out: true, phone: p} <- entries, uniq: true, do: p) |> length(),
       lost_zones: for(%{lost_zone: z} when z != nil <- entries, do: z)
     }
   end
+
+  # "Opted out", "Unsubscribed", "STOP", a yes in a column about opting out,
+  # or the date it happened. "Subscribed", "No", "0" and an empty cell are not.
+  defp opted_out_cell?(cell) when is_binary(cell) do
+    text = cell |> String.trim() |> String.downcase()
+    text =~ ~r/^(yes|y|true|1|x|✓|stop(ped)?|blocked|dnc)$|opt(ed)?[ _-]?out|unsubscribed|do[ _-]?not|\b(19|20)\d\d\b/u and not (text =~ ~r/^not? /)
+  end
+
+  defp opted_out_cell?(_), do: false
 
   # What the time zone column says, when it says something nobody can make out.
   defp lost_zone(row, mapping) do
@@ -331,6 +346,10 @@ defmodule Volley.Audience do
       new = for %{kind: :new} = e <- plan.entries, do: Map.merge(e.attrs, %{phone: e.phone, status: "subscribed", fields: %{}, unread: 0, inserted_at: now, updated_at: now})
       new |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Contact, &1, on_conflict: :nothing, conflict_target: :phone))
       restore_opt_outs(for %{kind: :new, suppressed: true} = e <- plan.entries, do: e.phone)
+
+      for phones <- for(%{out: true, phone: p} <- plan.entries, uniq: true, do: p) |> Enum.chunk_every(500) do
+        Repo.update_all(from(c in Contact, where: c.phone in ^phones and c.status != "opted_out"), set: [status: "opted_out", opted_out_at: now, opt_out_source: "import", updated_at: now])
+      end
 
       for %{kind: :existing} = e <- plan.entries do
         a = e.attrs

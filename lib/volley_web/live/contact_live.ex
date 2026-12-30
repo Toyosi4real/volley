@@ -2,7 +2,7 @@ defmodule VolleyWeb.ContactLive do
   use VolleyWeb, :live_view
   alias Volley.Audience
 
-  @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags"]
+  @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags", opt_out: "Opted out"]
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "audience")
@@ -119,7 +119,7 @@ defmodule VolleyWeb.ContactLive do
   def handle_event("map", %{"m" => m} = params, socket) do
     imp = socket.assigns.import
     mapping = for {field, idx} <- m, idx != "", into: %{}, do: {String.to_existing_atom(field), String.to_integer(idx)}
-    {:noreply, assign(socket, import: %{imp | mapping: mapping, target: params["target"] || imp.target, new_list: params["new_list"] || imp.new_list, error: nil})}
+    {:noreply, assign(socket, import: %{imp | mapping: mapping, target: params["target"] || imp.target, new_list: params["new_list"] || imp.new_list, all_out: params["all_out"] == "true", error: nil})}
   end
 
   def handle_event("review", _, socket) do
@@ -130,7 +130,7 @@ defmodule VolleyWeb.ContactLive do
       not Map.has_key?(imp.mapping, :phone) -> {:noreply, assign(socket, import: %{imp | error: "Say which column holds the phone number."})}
       length(used) != length(Enum.uniq(used)) -> {:noreply, assign(socket, import: %{imp | error: "The same column is used for two fields."})}
       imp.target == "new" and String.trim(imp.new_list) == "" -> {:noreply, assign(socket, import: %{imp | error: "Give the new list a name."})}
-      true -> {:noreply, assign(socket, import: %{imp | step: :review, plan: Audience.plan_import(imp.rows, imp.mapping), error: nil})}
+      true -> {:noreply, assign(socket, import: %{imp | step: :review, plan: Audience.plan_import(imp.rows, imp.mapping, all_opted_out: imp.all_out), error: nil})}
     end
   end
 
@@ -165,7 +165,7 @@ defmodule VolleyWeb.ContactLive do
 
   defp new_import(socket) do
     target = if socket.assigns.list_id, do: to_string(socket.assigns.list_id), else: "new"
-    %{step: :upload, headers: [], rows: [], mapping: %{}, plan: nil, target: target, new_list: "", result: nil, error: nil, pasted: ""}
+    %{step: :upload, headers: [], rows: [], mapping: %{}, plan: nil, all_out: false, target: target, new_list: "", result: nil, error: nil, pasted: ""}
   end
 
   defp errs(cs), do: Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
@@ -296,6 +296,7 @@ defmodule VolleyWeb.ContactLive do
           <div :if={@selected.contact.status == "opted_out"}><dt>Opted out</dt><dd>{at(@selected.contact.opted_out_at, @zone)} · {case @selected.contact.opt_out_source do
             "campaign:" <> _ -> "replied STOP to a campaign"
             "keyword" -> "texted STOP"
+            "import" -> "marked in an imported file"
             "carrier" -> "the carrier says they unsubscribed there"
             _ -> "marked by hand"
           end}</dd></div>
@@ -367,6 +368,13 @@ defmodule VolleyWeb.ContactLive do
               <input type="text" name="new_list" value={@import.new_list} maxlength="80" placeholder="March trade show leads" phx-debounce="200" />
             </label>
           </div>
+          <label class={["check", @import.all_out && "on"]}>
+            <input type="checkbox" name="all_out" value="true" checked={@import.all_out} />
+            <span>
+              <strong>Everyone in this file has opted out</strong>
+              <small>For a do-not-text list from another service. They are saved as opted out, and no campaign will text them.</small>
+            </span>
+          </label>
           <p :if={@import.error} class="form-error">{@import.error}</p>
         </form>
 
@@ -381,6 +389,7 @@ defmodule VolleyWeb.ContactLive do
             <strong>{counted(length(@import.plan.lost_zones), "row has a time zone", "rows have a time zone")} Volley does not know</strong>, such as “{hd(@import.plan.lost_zones)}”.
             Sending hours will use the workspace's, {@zone}, for {if length(@import.plan.lost_zones) == 1, do: "this person", else: "these people"}. To fix that first, write zones like America/Chicago or Pacific in the file.
           </p>
+          <p class="hint" id="marked-out" :if={@import.plan.marked_out > 0}><strong>{counted(@import.plan.marked_out, "person is", "people are")} marked as opted out in this file.</strong> They will be opted out here too, whether they are new or already a contact.</p>
           <p class="hint" :if={@import.plan.suppressed > 0}>{counted(@import.plan.suppressed, "new contact", "new contacts")} opted out before being deleted. {if @import.plan.suppressed == 1, do: "They are", else: "They are all"} imported as opted out and will not be texted.</p>
           <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in, and tags are added to theirs.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
           <div :if={@import.plan.invalid + @import.plan.duplicate > 0} class="problem-rows">

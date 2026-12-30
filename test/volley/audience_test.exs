@@ -65,7 +65,7 @@ defmodule Volley.AudienceTest do
 
     # Imported: the plan says so before anything is written, and nobody who never opted out is touched.
     {:ok, headers, rows} = Audience.read_csv(@csv)
-    plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers), "US")
+    plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers), country: "US")
     assert %{new: 3, suppressed: 1} = plan
     Audience.run_import(plan)
     assert %{status: "opted_out", opt_out_source: "campaign:7", first_name: "Amara"} = Audience.get_contact_by_phone("+14155550101")
@@ -187,5 +187,38 @@ defmodule Volley.AudienceTest do
     assert {:ok, %{last_name: "Ng", status: "opted_out"}} = Audience.update_contact(other, %{"last_name" => "Ng", "phone" => "+1 415 555 0102"})
     Audience.delete_contact(other.id)
     assert {:ok, %{status: "opted_out"}} = Audience.update_contact(c, %{"phone" => "4155550102"})
+  end
+
+  test "opt-outs in a file are kept: from a column in any of the usual forms, or for the whole file" do
+    {:ok, known} = Audience.create_contact(%{phone: "4155550102"})
+
+    csv = """
+    phone,Status
+    4155550101,Subscribed
+    4155550102,Unsubscribed
+    4155550103,opted-out
+    4155550104,
+    4155550104,Opted out
+    4155550105,Not opted out
+    """
+
+    {:ok, headers, rows} = Audience.read_csv(csv)
+    mapping = Audience.guess_mapping(headers, rows)
+    assert mapping == %{phone: 0, opt_out: 1}
+    plan = Audience.plan_import(rows, mapping)
+    assert %{new: 4, existing: 1, duplicate: 1, marked_out: 3} = plan
+    Audience.run_import(plan)
+    status = fn n -> Audience.get_contact_by_phone("+1415555010#{n}").status end
+    assert Enum.map(1..5, status) == ~w(subscribed opted_out opted_out opted_out subscribed)
+    assert %{opt_out_source: "import", opted_out_at: %DateTime{}} = Audience.get_contact(known.id)
+
+    # A column about opting out is answered with yes, or with when.
+    {:ok, headers, rows} = Audience.read_csv("phone,Opted out\n4155550111,no\n4155550112,Yes\n4155550113,2026-03-01 10:00\n4155550114,0\n")
+    assert %{marked_out: 2} = Audience.plan_import(rows, Audience.guess_mapping(headers, rows))
+
+    {:ok, headers, rows} = Audience.read_csv("4155550121\n4155550101\n")
+    rows |> Audience.plan_import(Audience.guess_mapping(headers, rows), all_opted_out: true) |> Audience.run_import()
+    assert status.(1) == "opted_out"
+    assert Audience.get_contact_by_phone("+14155550121").status == "opted_out"
   end
 end

@@ -27,6 +27,8 @@ screen updates live as messages go out.
 - Time zones are read as people write them (`America/Chicago`, `Pacific Time`, `EST`), and ones that cannot be
   made out are pointed out before the import, because sending hours depend on them.
 - Lists, tags, search by name, company, tag or number, written any way (`07911 123456` finds `+447911123456`).
+- Opt-outs come along: people a file marks as unsubscribed are opted out here too, and a do-not-text list
+  from another service can be imported whole.
 - Correct a contact's details, number and lists by hand. The number of someone who opted out cannot be edited,
   because the opt-out belongs to it.
 
@@ -155,7 +157,7 @@ lib/volley/
   segments.ex       GSM-7 and UCS-2 counting, message parts
   phone.ex          normalising numbers to E.164
   template.ex       merge fields and fallbacks
-  csv.ex            CSV reading: quotes, separators, byte-order mark
+  csv.ex            CSV reading and writing: quotes, separators, byte-order mark
   quiet_hours.ex    "is it daytime for this person?" across time zones
   token_bucket.ex   the rate limit
   keywords.ex       STOP / START / HELP

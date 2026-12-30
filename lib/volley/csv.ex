@@ -145,7 +145,8 @@ defmodule Volley.Csv do
       email: [~r/e-?mail/i],
       company: [~r/company|organi[sz]ation|business/i, ~r/account/i],
       timezone: [~r/time[ _-]?zone|^tz$/i],
-      tags: [~r/\b(tags?|labels?|segments?)\b/i]
+      tags: [~r/\b(tags?|labels?|segments?)\b/i],
+      opt_out: [~r/opt(ed)?[ _-]?out|unsubscribed|do[ _-]?not[ _-]?(text|contact|call)|\bdnc\b/i, ~r/^((sms|subscription|contact|marketing)[ _-]?)?status$/i]
     ]
 
     Enum.reduce(patterns, %{}, fn {field, alternatives}, map ->
