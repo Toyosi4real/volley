@@ -409,6 +409,7 @@ defmodule VolleyWeb.CampaignLive.Show do
       <section class="card">
         <header class="card-head">
           <div><h2>Recipients</h2><p>Most recently updated first</p></div>
+          <a :if={@s.total > 0} href={~p"/export/campaigns/#{@c.id}"} class="link" download><.icon name="download" />Download report</a>
         </header>
         <nav class="tabs inset" aria-label="Filter recipients">
           <button :for={{key, label} <- @filters} type="button" phx-click="filter" phx-value-f={key} class={@filter == key && "on"} aria-pressed={to_string(@filter == key)}>{label}<b>{num(filter_count(@s, key))}</b></button>

@@ -31,6 +31,12 @@ defmodule VolleyWeb.Router do
     end
   end
 
+  scope "/export", VolleyWeb do
+    pipe_through :browser
+    get "/contacts.csv", ExportController, :contacts
+    get "/campaigns/:id", ExportController, :campaign
+  end
+
   scope "/webhooks/twilio", VolleyWeb do
     pipe_through :webhook
     post "/status", TwilioController, :status

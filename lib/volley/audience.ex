@@ -88,6 +88,12 @@ defmodule Volley.Audience do
     opts |> contacts_query() |> limit(^limit) |> offset(^offset) |> Repo.all()
   end
 
+  @doc "The next `limit` contacts of a search after the one with id `last`, oldest first, for going through all of them."
+  def contacts_after(opts, last, limit) do
+    q = opts |> contacts_query() |> exclude(:order_by)
+    Repo.all(from c in q, where: c.id > ^last, order_by: c.id, limit: ^limit)
+  end
+
   @doc "A query for the ids of the contacts a search finds, for use inside another query."
   def matching_ids(term), do: %{q: term} |> contacts_query() |> exclude(:order_by) |> select([c], c.id)
 

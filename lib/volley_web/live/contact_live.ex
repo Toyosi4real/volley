@@ -244,6 +244,7 @@ defmodule VolleyWeb.ContactLive do
           <div class="more" :if={@contacts != []}>
             <span class="muted">Showing {num(length(@contacts))} of {num(@total)}</span>
             <button :if={length(@contacts) < @total} class="btn" phx-click="more">Show more</button>
+            <a href={~p"/export/contacts.csv?#{%{q: @q, status: @status, list: @list_id || ""}}"} class="link" download><.icon name="download" />Download {if @total == @counts.all, do: "all", else: "these"} {num(@total)} as CSV</a>
           </div>
           <.empty :if={@contacts == [] and @counts.all == 0} icon="contacts" title="No contacts yet" body="Import a CSV from your CRM or spreadsheet. Volley checks every number and tells you which it cannot text before anything is saved.">
             <button class="btn primary" phx-click="open" phx-value-modal="import">Import CSV</button>

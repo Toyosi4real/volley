@@ -42,6 +42,7 @@ screen updates live as messages go out.
   out, not as a reply); throughput for the last minute; why
   messages failed; and every recipient with their status.
 - Pause, resume, cancel, and change the pace while it is sending.
+- Download a campaign's report, or the contacts a search finds, as CSV.
 
 **A/B tests**
 - Write two versions of a message, variant A and variant B. Volley sends each to its own small group, drawn at random from the list
@@ -162,6 +163,7 @@ lib/volley/
   audience.ex       contacts, lists, import
   messaging.ex      sending, receipts, replies, opt-outs
   campaigns.ex      campaign lifecycle and reports
+  export.ex         contacts and reports as CSV
   campaigns/ab.ex          the steps of an A/B test: groups, wait, decision, release
   campaigns/runner.ex      one process per sending campaign
   campaigns/scheduler.ex   starts scheduled campaigns, recovers after a restart

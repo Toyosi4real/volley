@@ -33,6 +33,7 @@ defmodule VolleyWeb.CoreComponents do
   defp paths("plus"), do: ~s(<path d="M12 5v14M5 12h14"/>)
   defp paths("search"), do: ~s(<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>)
   defp paths("upload"), do: ~s(<path d="M12 15V4"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>)
+  defp paths("download"), do: ~s(<path d="M12 4v11"/><path d="m7.500 10.500 4.500 4.500 4.500-4.500"/><path d="M4 15v3.500A1.500 1.500 0 0 0 5.500 20h13a1.500 1.500 0 0 0 1.500-1.500V15"/>)
   defp paths("pause"), do: ~s(<rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/>)
   defp paths("play"), do: ~s(<path d="M7 4.8v14.4a.8.8 0 0 0 1.2.7l12-7.2a.8.8 0 0 0 0-1.4l-12-7.2a.8.8 0 0 0-1.2.7z"/>)
   defp paths("x"), do: ~s(<path d="M6 6l12 12M18 6 6 18"/>)

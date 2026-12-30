@@ -76,6 +76,22 @@ defmodule Volley.Csv do
 
   defp not_text, do: {:error, "the file is not text; save it as CSV UTF-8 and try again"}
 
+  @doc """
+  One line of CSV. A cell that a spreadsheet would run as a formula, which a
+  contact's name or a reply can be made to look like, is written with a quote
+  mark in front so that it stays text. Phone numbers keep their plus.
+  """
+  @spec line([term]) :: iodata
+  def line(cells), do: [cells |> Enum.map(&cell/1) |> Enum.intersperse(","), "\r\n"]
+
+  defp cell(nil), do: ""
+
+  defp cell(value) do
+    text = to_string(value)
+    text = if text =~ ~r/\A[=+\-@\t\r]/ and not (text =~ ~r/\A[+\-]?[\d.]+\z/), do: "'" <> text, else: text
+    if text =~ ~r/[",;\r\n\t]/, do: ["\"", String.replace(text, "\"", "\"\""), "\""], else: text
+  end
+
   @doc "Guesses the separator from the first line, leaving out what is inside quotes."
   def separator(data) do
     line = Regex.replace(~r/"[^"]*"/, data |> String.split(~r/\r\n?|\n/, parts: 2) |> hd(), "")
