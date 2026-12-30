@@ -1,5 +1,5 @@
 defmodule Volley.Campaigns.Scheduler do
-  @moduledoc "Launches scheduled campaigns when their time comes, and picks up after a restart."
+  @moduledoc "Launches scheduled campaigns when their time comes, picks up after a restart, and revives a campaign whose process died."
   use GenServer
   import Ecto.Query
   require Logger
@@ -19,6 +19,7 @@ defmodule Volley.Campaigns.Scheduler do
   @impl true
   def handle_info(:tick, state) do
     run_due()
+    watch()
     Process.send_after(self(), :tick, 1000)
     {:noreply, state}
   end
@@ -35,6 +36,30 @@ defmodule Volley.Campaigns.Scheduler do
     end
 
     :ok
+  end
+
+  @unanswered_after 120
+
+  @doc """
+  Keeps running campaigns moving. One whose process died (it is restarted a
+  few times, not for ever) gets a new one, and a message still marked
+  `sending` long after any carrier would have answered is marked failed:
+  whatever was sending it is gone, and one such message would otherwise keep
+  its campaign from ever finishing.
+  """
+  def watch(now \\ DateTime.utc_now(:second)) do
+    running = Repo.all(from c in Campaign, where: c.status == "running", select: c.id)
+    cutoff = DateTime.add(now, -@unanswered_after)
+
+    {lost, _} =
+      Repo.update_all(
+        from(m in Message, where: m.status == "sending" and m.updated_at < ^cutoff and (m.campaign_id in ^running or is_nil(m.campaign_id))),
+        set: [status: "failed", error: "The carrier never answered: it may or may not have been sent", updated_at: now]
+      )
+
+    restarted = Enum.reject(running, &Runner.running?/1)
+    Enum.each(restarted, &Runner.start/1)
+    %{restarted: length(restarted), lost: lost}
   end
 
   @doc """

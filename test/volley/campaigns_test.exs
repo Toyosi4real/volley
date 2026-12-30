@@ -282,4 +282,25 @@ defmodule Volley.CampaignsTest do
     assert :ok = Campaigns.delete(draft)
     assert Campaigns.get(draft.id) == nil
   end
+
+  test "a campaign whose process died is picked up again, and a send that was never answered does not hold it open" do
+    {list, _} = list_with(4)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 1}))
+    # as if it had crashed too often to be restarted
+    [{pid, _}] = Registry.lookup(Volley.Campaigns.Registry, c.id)
+    DynamicSupervisor.terminate_child(Volley.Campaigns.Supervisor, pid)
+    refute Runner.running?(c.id)
+    eventually(fn -> Campaigns.stats(c.id).sending == 0 end)
+
+    now = DateTime.utc_now(:second)
+    [old, recent | _] = Repo.all(from m in Message, where: m.campaign_id == ^c.id and m.status == "queued", order_by: m.id)
+    Repo.update_all(from(m in Message, where: m.id == ^old.id), set: [status: "sending", updated_at: DateTime.add(now, -121)])
+    Repo.update_all(from(m in Message, where: m.id == ^recent.id), set: [status: "sending", updated_at: DateTime.add(now, -20)])
+
+    assert %{restarted: 1, lost: 1} = Scheduler.watch(now)
+    assert Runner.running?(c.id)
+    assert %{status: "failed", error: "The carrier never answered" <> _} = Repo.get(Message, old.id)
+    assert Repo.get(Message, recent.id).status == "sending"
+    assert %{restarted: 0, lost: 0} = Scheduler.watch(now)
+  end
 end
