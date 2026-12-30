@@ -363,4 +363,24 @@ defmodule Volley.CampaignsTest do
     assert %{people: 0, parts: [], cost_micros: 0} = Campaigns.forecast([body], empty.id)
     assert %{empty: 5, parts: []} = Campaigns.forecast(["{{company}}"], list.id)
   end
+
+  test "a STOP that arrives while a batch is being worked through still wins" do
+    {list, [c]} = list_with(1)
+    test = self()
+
+    # Runs in the sending process right after it has read who is next, before it hands anything over.
+    :telemetry.attach("late-stop", [:volley, :repo, :query], fn _, _, meta, _ ->
+      if meta.source == "contacts" and self() != test and Process.get(:"$initial_call") |> inspect() =~ "Runner" and !Process.put(:late_stop, true) do
+        Audience.opt_out(c, "keyword")
+        send(test, :stopped)
+      end
+    end, nil)
+
+    on_exit(fn -> :telemetry.detach("late-stop") end)
+    {:ok, campaign} = Campaigns.launch(campaign(list))
+    assert_receive :stopped, 2000
+    done(campaign)
+    refute_received {:sms, _, _}
+    assert %{status: "skipped", error: "Opted out" <> _} = Repo.one(from m in Volley.Message, where: m.campaign_id == ^campaign.id)
+  end
 end

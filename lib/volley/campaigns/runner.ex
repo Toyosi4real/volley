@@ -11,7 +11,7 @@ defmodule Volley.Campaigns.Runner do
   """
   use GenServer, restart: :transient
   import Ecto.Query
-  alias Volley.{Repo, Campaign, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
+  alias Volley.{Repo, Campaign, Contact, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
   alias Volley.Campaigns.AB
 
   @tick 100
@@ -141,8 +141,12 @@ defmodule Volley.Campaigns.Runner do
         false
 
       true ->
-        # Claim it before calling the carrier, so no other process can send it too.
-        case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
+        # Claim it before calling the carrier, so no other process can send it too. The contact was read
+        # at the start of the batch, so whether they still want texts is asked again here, in the same
+        # statement. If not, the message stays queued and the next tick skips it.
+        willing = from c in Contact, where: c.id == ^m.contact_id and c.status == "subscribed", select: c.id
+
+        case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.contact_id in subquery(willing)), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
           {1, _} ->
             m = %{m | attempts: m.attempts + 1, status: "sending"}
             Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> Messaging.dispatch(m, m.contact.phone, price) end)
