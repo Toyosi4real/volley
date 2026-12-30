@@ -212,16 +212,16 @@ defmodule VolleyWeb.ContactLive do
             </div>
           </div>
 
-          <table class="table" :if={@contacts != []}>
-            <thead><tr><th>Name</th><th>Phone</th><th>Company</th><th>Tags</th><th>Status</th><th>Added</th></tr></thead>
+          <table class="table people" :if={@contacts != []}>
+            <thead><tr><th>Name</th><th class="c-phone">Phone</th><th class="c-company">Company</th><th class="c-tags">Tags</th><th>Status</th><th class="c-added">Added</th></tr></thead>
             <tbody>
               <tr :for={c <- @contacts} id={"c-#{c.id}"} class="clickable" phx-click="select" phx-value-id={c.id}>
-                <td><span class="who"><span class="avatar">{initials(c)}</span><button type="button" class="row-open strong" aria-haspopup="dialog">{Volley.Contact.name(c) || "No name"}</button></span></td>
-                <td class="mono">{Volley.Phone.pretty(c.phone)}</td>
-                <td class="muted">{c.company}</td>
-                <td><span :for={t <- Enum.take(c.tags, 3)} class="tag">{t}</span></td>
+                <td><span class="who"><span class="avatar">{initials(c)}</span><span><button type="button" class="row-open strong" aria-haspopup="dialog">{Volley.Contact.name(c) || "No name"}</button><small class="mono under">{Volley.Phone.pretty(c.phone)}</small></span></span></td>
+                <td class="mono c-phone">{Volley.Phone.pretty(c.phone)}</td>
+                <td class="muted c-company"><span title={c.company}>{c.company}</span></td>
+                <td class="c-tags"><span :for={t <- Enum.take(c.tags, 2)} class="tag">{t}</span><span :if={length(c.tags) > 2} class="tag" title={c.tags |> Enum.drop(2) |> Enum.join(", ")}>+{length(c.tags) - 2}</span></td>
                 <td><.pill status={c.status} /></td>
-                <td class="muted nowrap">{ago(c.inserted_at)}</td>
+                <td class="muted nowrap c-added">{ago(c.inserted_at)}</td>
               </tr>
             </tbody>
           </table>
