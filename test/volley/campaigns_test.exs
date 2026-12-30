@@ -261,4 +261,25 @@ defmodule Volley.CampaignsTest do
 
     eventually(fn -> statuses(c.id) == %{"cancelled" => 1} end)
   end
+
+  test "what a stale copy says never undoes what has happened since" do
+    {list, _} = list_with(3)
+    draft = campaign(list)
+    {:ok, running} = Campaigns.launch(draft)
+    done(running)
+
+    # Copies read before it finished: another window, or a click that lost the race.
+    assert {:error, "Only a running campaign can be paused."} = Campaigns.pause(running)
+    assert {:error, "This campaign has already finished."} = Campaigns.cancel(running)
+    assert {:error, "This campaign has already been started."} = Campaigns.launch(draft)
+    assert Campaigns.get(draft.id).status == "completed"
+
+    # And the other way round: a copy that says "draft" does not delete one that is sending.
+    draft = campaign(list, %{rate_per_second: 1})
+    {:ok, _} = Campaigns.launch(draft)
+    assert {:error, "Cancel the campaign before deleting it."} = Campaigns.delete(draft)
+    {:ok, _} = Campaigns.cancel(draft)
+    assert :ok = Campaigns.delete(draft)
+    assert Campaigns.get(draft.id) == nil
+  end
 end

@@ -58,6 +58,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
     result =
       case action do
+        _ when c == nil -> {:error, "That campaign no longer exists."}
         "pause" -> Campaigns.pause(c)
         "resume" -> Campaigns.resume(c)
         "cancel" -> Campaigns.cancel(c)

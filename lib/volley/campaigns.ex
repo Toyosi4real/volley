@@ -35,18 +35,24 @@ defmodule Volley.Campaigns do
   inbox: they are detached first, because deleting a campaign takes every
   message still tied to it.
   """
-  def delete(%Campaign{status: s} = c) when s in ["draft", "scheduled", "completed", "cancelled"] do
-    Repo.transaction(fn ->
-      Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.kind != "campaign"), set: [campaign_id: nil])
-      Repo.delete(c)
-    end)
+  def delete(%Campaign{} = c) do
+    result =
+      Repo.transaction(fn ->
+        Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.kind != "campaign"), set: [campaign_id: nil])
+        Repo.delete_all(from x in Campaign, where: x.id == ^c.id and x.status not in ["running", "paused"])
+        if Repo.exists?(from x in Campaign, where: x.id == ^c.id), do: Repo.rollback(:busy)
+      end)
 
-    announce(c.id)
-    :ok
+    case result do
+      {:ok, _} ->
+        announce(c.id)
+        :ok
+
+      # Pausing is not enough: a paused campaign still has people queued.
+      {:error, :busy} ->
+        {:error, "Cancel the campaign before deleting it."}
+    end
   end
-
-  # Pausing is not enough: a paused campaign still has people queued.
-  def delete(_), do: {:error, "Cancel the campaign before deleting it."}
 
   @doc """
   Starts sending. Writes one queued message per person on the list (people
@@ -65,17 +71,43 @@ defmodule Volley.Campaigns do
         {:error, "An A/B test needs at least 4 people who can be texted. Send one message to this list instead."}
 
       true ->
-        materialise(campaign)
-        AB.begin(campaign)
-        campaign |> Ecto.Changeset.change(status: "running", started_at: now(), scheduled_at: nil) |> Repo.update!()
-        campaign = Repo.get!(Campaign, campaign.id)
-        Runner.start(campaign.id)
-        announce(campaign.id)
-        {:ok, campaign}
+        # Claiming the campaign and writing its queue is one transaction: of
+        # two launches at the same moment (a click and the schedule, say) only
+        # one goes ahead, and a crash half way leaves a draft, not a part of the list.
+        launched =
+          Repo.transaction(fn ->
+            case move(campaign, ["draft", "scheduled"], status: "running", started_at: now(), scheduled_at: nil) do
+              {:ok, claimed} ->
+                materialise(claimed)
+                AB.begin(claimed)
+                Repo.get!(Campaign, claimed.id)
+
+              :stale ->
+                Repo.rollback(:stale)
+            end
+          end)
+
+        with {:ok, campaign} <- launched do
+          Runner.start(campaign.id)
+          announce(campaign.id)
+          {:ok, campaign}
+        else
+          {:error, :stale} -> launch(nil)
+        end
     end
   end
 
   def launch(_), do: {:error, "This campaign has already been started."}
+
+  # Changes a campaign only if it is still in one of the given states, whatever
+  # the copy in hand says: it may have finished, or been stopped from another
+  # window, since that copy was read.
+  defp move(%Campaign{id: id}, from, set) do
+    case Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status in ^from), set: Keyword.put(set, :updated_at, now())) do
+      {1, _} -> {:ok, get(id)}
+      _ -> :stale
+    end
+  end
 
   defp materialise(campaign) do
     now = now()
@@ -106,34 +138,37 @@ defmodule Volley.Campaigns do
     |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))
   end
 
-  def pause(%Campaign{status: "running"} = c) do
-    c = c |> Ecto.Changeset.change(status: "paused") |> Repo.update!()
-    Runner.stop(c.id)
-    announce(c.id)
-    {:ok, c}
+  def pause(%Campaign{} = c) do
+    with {:ok, c} <- move(c, ["running"], status: "paused") do
+      Runner.stop(c.id)
+      announce(c.id)
+      {:ok, c}
+    else
+      :stale -> {:error, "Only a running campaign can be paused."}
+    end
   end
 
-  def pause(_), do: {:error, "Only a running campaign can be paused."}
-
-  def resume(%Campaign{status: "paused"} = c) do
-    c = c |> Ecto.Changeset.change(status: "running") |> Repo.update!()
-    Runner.start(c.id)
-    announce(c.id)
-    {:ok, c}
+  def resume(%Campaign{} = c) do
+    with {:ok, c} <- move(c, ["paused"], status: "running") do
+      Runner.start(c.id)
+      announce(c.id)
+      {:ok, c}
+    else
+      :stale -> {:error, "Only a paused campaign can be resumed."}
+    end
   end
-
-  def resume(_), do: {:error, "Only a paused campaign can be resumed."}
 
   @doc "Stops for good. Messages not yet handed to the carrier are never sent; ones already sent cannot be recalled."
-  def cancel(%Campaign{status: s} = c) when s in ["running", "paused", "scheduled", "draft"] do
-    c = c |> Ecto.Changeset.change(status: "cancelled", finished_at: now(), scheduled_at: nil) |> Repo.update!()
-    Runner.stop(c.id)
-    Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), set: [status: "cancelled", updated_at: now()])
-    announce(c.id)
-    {:ok, c}
+  def cancel(%Campaign{} = c) do
+    with {:ok, c} <- move(c, ["running", "paused", "scheduled", "draft"], status: "cancelled", finished_at: now(), scheduled_at: nil) do
+      Runner.stop(c.id)
+      Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), set: [status: "cancelled", updated_at: now()])
+      announce(c.id)
+      {:ok, c}
+    else
+      :stale -> {:error, "This campaign has already finished."}
+    end
   end
-
-  def cancel(_), do: {:error, "This campaign has already finished."}
 
   def complete(id) do
     {n, _} = Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status == "running"), set: [status: "completed", finished_at: now()])
