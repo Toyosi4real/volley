@@ -201,7 +201,7 @@ defmodule VolleyWeb.ContactLive do
           <div class="toolbar">
             <form id="contact-search" phx-change="search" phx-submit="search" class="search">
               <.icon name="search" />
-              <input type="search" name="q" value={@q} placeholder="Search name, company or number" phx-debounce="200" aria-label="Search contacts" />
+              <input type="search" name="q" value={@q} placeholder="Search name, company, number or tag" phx-debounce="200" aria-label="Search contacts" />
             </form>
             <div class="seg small" role="group" aria-label="Filter by status">
               <button :for={{k, label} <- [{"all", "All"}, {"subscribed", "Subscribed"}, {"opted_out", "Opted out"}]} type="button" class={@status == k && "on"} phx-click="status" phx-value-s={k} aria-pressed={to_string(@status == k)}>{label}</button>

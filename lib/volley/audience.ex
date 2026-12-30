@@ -111,13 +111,14 @@ defmodule Volley.Audience do
         like = "%" <> String.replace(term, ~r/[%_\\]/, "") <> "%"
         # Numbers are searched only when the whole term could be part of one, so
         # "Studio 54" does not also match every number with 54 in it.
-        digits = if term =~ ~r/^[\d\s+().\-]+$/, do: String.replace(term, ~r/\D/, ""), else: ""
+        # A leading 0 is how the number is dialled at home; it is not stored.
+        digits = if term =~ ~r/^[\d\s+().\-]+$/, do: term |> String.replace(~r/\(0\)|\D/, "") |> String.trim_leading("0"), else: ""
         phone_like = if digits == "", do: "\u0000", else: "%" <> digits <> "%"
 
         from c in q,
           where:
             like(c.first_name, ^like) or like(c.last_name, ^like) or like(c.company, ^like) or like(c.email, ^like) or
-              like(c.phone, ^phone_like) or like(fragment("coalesce(?, '') || ' ' || coalesce(?, '')", c.first_name, c.last_name), ^like)
+              like(c.phone, ^phone_like) or fragment("EXISTS (SELECT 1 FROM json_each(?) WHERE value LIKE ?)", c.tags, ^like) or like(fragment("coalesce(?, '') || ' ' || coalesce(?, '')", c.first_name, c.last_name), ^like)
     end
   end
 

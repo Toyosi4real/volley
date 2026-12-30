@@ -152,4 +152,16 @@ defmodule Volley.AudienceTest do
     assert Audience.get_contact(c.id).tags == ["vip", "2025", "spring"]
     assert Audience.get_contact(other.id).tags == ["kept"]
   end
+
+  test "search finds a tag, and a number written the way it is dialled at home" do
+    {:ok, a} = Audience.create_contact(%{phone: "+447911123456", tags: ["VIP", "in-store"]})
+    {:ok, b} = Audience.create_contact(%{phone: "+442079460958", first_name: "Vi"})
+    ids = fn q -> %{q: q} |> Audience.contacts() |> Enum.map(& &1.id) end
+    assert ids.("vip") == [a.id]
+    assert ids.("store") == [a.id]
+    assert ids.("[") == []
+    assert ids.("07911 123456") == [a.id]
+    assert ids.("+44 (0)20 7946") == [b.id]
+    assert ids.("0") == []
+  end
 end
