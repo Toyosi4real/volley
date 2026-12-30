@@ -9,6 +9,7 @@ defmodule VolleyWeb.TwilioController do
     with {id, ""} <- Integer.parse(ref), {ours, reason} <- Twilio.status(status) do
       reason = if reason && conn.body_params["ErrorCode"], do: "#{reason} (Twilio #{conn.body_params["ErrorCode"]})", else: reason
       Volley.Messaging.record_status(id, ours, reason)
+      if Twilio.opted_out_code?(conn.body_params["ErrorCode"]), do: Volley.Messaging.carrier_opt_out(id)
     end
 
     send_resp(conn, 204, "")

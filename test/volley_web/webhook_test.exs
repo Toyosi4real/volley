@@ -112,4 +112,10 @@ defmodule VolleyWeb.WebhookTest do
     say.("STOP", "SMp4", "1")
     assert Audience.get_contact(contact.id).status == "opted_out"
   end
+
+  test "a receipt saying the person unsubscribed at Twilio opts them out here too", %{conn: conn, message: m, contact: contact} do
+    signed(conn, "/webhooks/twilio/status?ref=#{m.id}", %{"MessageStatus" => "failed", "ErrorCode" => "21610"})
+    assert Repo.get(Message, m.id).status == "failed"
+    assert %{status: "opted_out", opt_out_source: "carrier"} = Audience.get_contact(contact.id)
+  end
 end

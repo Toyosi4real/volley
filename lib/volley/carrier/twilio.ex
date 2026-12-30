@@ -10,6 +10,12 @@ defmodule Volley.Carrier.Twilio do
   """
   @behaviour Volley.Carrier
 
+  # Twilio keeps its own list of people who texted STOP and refuses to text them with this code.
+  @unsubscribed 21610
+
+  @doc "Whether an error code in a receipt means the person has opted out at Twilio."
+  def opted_out_code?(code), do: to_string(code) == to_string(@unsubscribed)
+
   @impl true
   def label, do: "Twilio"
 
@@ -50,6 +56,7 @@ defmodule Volley.Carrier.Twilio do
     case Req.post(request) do
       {:ok, %{status: status, body: %{"sid" => sid}}} when status in 200..299 -> {:ok, sid}
       {:ok, %{status: status}} when status == 429 or status >= 500 -> {:error, :transient, "Twilio answered #{status}"}
+      {:ok, %{status: status, body: %{"code" => @unsubscribed} = body}} -> {:error, :opted_out, explain(status, body)}
       {:ok, %{status: status, body: body}} -> {:error, :permanent, explain(status, body)}
       {:error, error} -> unreachable(error)
     end

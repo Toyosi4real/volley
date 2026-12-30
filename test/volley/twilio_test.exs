@@ -88,6 +88,11 @@ defmodule Volley.TwilioTest do
       assert reason == "The 'To' number is not a valid phone number. (Twilio 21211)"
     end
 
+    test "a refusal because the person unsubscribed at Twilio says so" do
+      answer_with(&json(&1, 400, %{"code" => 21610, "message" => "Attempt to send to unsubscribed recipient"}))
+      assert {:error, :opted_out, "Attempt to send to unsubscribed recipient (Twilio 21610)"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
+    end
+
     test "rate limits and server errors are worth another try" do
       answer_with(&json(&1, 429, %{"code" => 20429, "message" => "Too many requests"}))
       assert {:error, :transient, "Twilio answered 429"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})

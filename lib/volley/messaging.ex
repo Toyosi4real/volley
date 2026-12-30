@@ -39,7 +39,21 @@ defmodule Volley.Messaging do
 
       {:error, :permanent, reason} ->
         fail(m, reason)
+
+      {:error, :opted_out, reason} ->
+        carrier_opt_out(m.id)
+        fail(m, reason)
     end
+  end
+
+  @doc """
+  The carrier refused a message because its own records say the person opted
+  out, so Volley's should say so too: they are opted out here as well.
+  """
+  def carrier_opt_out(ref) do
+    contact = Repo.one(from c in Contact, join: m in Message, on: m.contact_id == c.id, where: m.id == ^ref)
+    if contact, do: Audience.opt_out(contact, "carrier")
+    :ok
   end
 
   def backoff_seconds(attempt), do: min(60, Integer.pow(2, attempt))

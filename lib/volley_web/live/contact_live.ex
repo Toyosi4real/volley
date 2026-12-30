@@ -271,6 +271,7 @@ defmodule VolleyWeb.ContactLive do
           <div :if={@selected.contact.status == "opted_out"}><dt>Opted out</dt><dd>{at(@selected.contact.opted_out_at, @zone)} · {case @selected.contact.opt_out_source do
             "campaign:" <> _ -> "replied STOP to a campaign"
             "keyword" -> "texted STOP"
+            "carrier" -> "the carrier says they unsubscribed there"
             _ -> "marked by hand"
           end}</dd></div>
           <div><dt>Company</dt><dd>{@selected.contact.company || "–"}</dd></div>

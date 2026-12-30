@@ -192,4 +192,12 @@ defmodule Volley.MessagingTest do
     assert %{status: "delivered", error: nil, cost_micros: 8300, sent_at: %DateTime{}} = Repo.get(Message, m.id)
     assert %{delivered: 1, failed: 0} = Campaigns.stats(c.id)
   end
+
+  test "someone the carrier refuses because they opted out there is opted out here, and skipped from then on" do
+    Fake.setup(self(), fn _ -> {:error, :opted_out, "Attempt to send to unsubscribed recipient"} end)
+    {c, [contact]} = sent_campaign(1)
+    assert [{"Attempt to send to unsubscribed recipient", 1}] = Campaigns.failure_reasons(c.id)
+    assert %{status: "opted_out", opt_out_source: "carrier"} = Audience.get_contact(contact.id)
+    assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "hello")
+  end
 end
