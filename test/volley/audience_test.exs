@@ -128,4 +128,19 @@ defmodule Volley.AudienceTest do
     plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers))
     assert [%{line: 5, raw: "555"}] = Enum.filter(plan.entries, &(&1.kind == :invalid))
   end
+
+  test "a file without a header row loses nobody, and its phone column is found by what is in it" do
+    {:ok, headers, rows} = Audience.read_csv("Amara,Okafor,(415) 555-0101\nLiam,Nguyen,415-555-0102\n")
+    assert headers == ["", "", ""]
+    mapping = Audience.guess_mapping(headers, rows)
+    assert mapping == %{phone: 2}
+    assert %{new: 2, invalid: 0} = Audience.plan_import(rows, mapping)
+    assert {:ok, [""], [{1, ["4155550101"]}]} = Audience.read_csv("4155550101")
+
+    # The same goes for a header that does not say what its column is.
+    {:ok, headers, rows} = Audience.read_csv("Name,WhatsApp\nAmara,4155550101\nLiam,none")
+    assert Audience.guess_mapping(headers, rows) == %{first_name: 0}
+    {:ok, headers, rows} = Audience.read_csv("Name,WhatsApp\nAmara,4155550101\nLiam,4155550102")
+    assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
+  end
 end

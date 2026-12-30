@@ -306,15 +306,53 @@ defmodule Volley.Audience do
     %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
   end
 
-  @doc "Parses CSV text into headers and rows, each row with its number in the file: `{2, [\"Amara\", …]}`."
+  @max_rows 200_000
+
+  @doc """
+  Parses CSV text into headers and rows, each row with its number in the
+  file: `{2, ["Amara", …]}`. A file that starts straight in with a person,
+  which a phone number in its first row gives away, has blank headers.
+  """
   def read_csv(data) do
     with {:ok, rows} <- Csv.parse_numbered(data) do
       case rows do
-        [] -> {:error, "the file is empty"}
-        [_only] -> {:error, "the file has a header row but no contacts under it"}
-        [{_, headers} | rest] when length(rest) > 200_000 -> {:error, "the file has #{length(rest)} rows; the limit is 200,000 (#{length(headers)} columns)"}
-        [{_, headers} | rest] -> {:ok, headers, rest}
+        [] ->
+          {:error, "the file is empty"}
+
+        rows when length(rows) > @max_rows + 1 ->
+          {:error, "the file has #{length(rows) - 1} rows; the limit is 200,000"}
+
+        [{_, first} | rest] ->
+          country = Settings.get("default_country")
+
+          cond do
+            Enum.any?(first, &phone?(&1, country)) -> {:ok, Enum.map(first, fn _ -> "" end), rows}
+            rest == [] -> {:error, "the file has a header row but no contacts under it"}
+            true -> {:ok, first, rest}
+          end
       end
     end
   end
+
+  @doc """
+  Which column holds what: from the headers where they say, and for the phone
+  number otherwise the column whose values mostly are phone numbers.
+  """
+  def guess_mapping(headers, rows) do
+    mapping = Csv.guess_mapping(headers)
+    country = Settings.get("default_country")
+    sample = rows |> Enum.take(20) |> Enum.map(&elem(&1, 1))
+    phones = fn i -> Enum.count(sample, &phone?(Enum.at(&1, i), country)) end
+    free = Enum.to_list(0..(length(headers) - 1)//1) -- Map.values(mapping)
+
+    with false <- Map.has_key?(mapping, :phone),
+         best when best != nil <- Enum.max_by(free, phones, fn -> nil end),
+         true <- phones.(best) * 2 > length(sample) do
+      Map.put(mapping, :phone, best)
+    else
+      _ -> mapping
+    end
+  end
+
+  defp phone?(value, country), do: match?({:ok, _}, Phone.normalize(value, country))
 end

@@ -1,6 +1,6 @@
 defmodule VolleyWeb.ContactLive do
   use VolleyWeb, :live_view
-  alias Volley.{Audience, Csv}
+  alias Volley.Audience
 
   @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags"]
 
@@ -99,7 +99,7 @@ defmodule VolleyWeb.ContactLive do
         {:noreply, assign(socket, import: %{imp | error: "That file could not be read: #{why}."})}
 
       {:ok, headers, rows} ->
-        mapping = Csv.guess_mapping(headers)
+        mapping = Audience.guess_mapping(headers, rows)
         {:noreply, assign(socket, import: %{imp | step: :map, headers: headers, rows: rows, mapping: mapping, error: nil})}
     end
   end
@@ -313,7 +313,7 @@ defmodule VolleyWeb.ContactLive do
         </form>
 
         <form :if={@import.step == :map} id="import-map" phx-change="map" phx-submit="review" class="form">
-          <p class="hint">{num(length(@import.rows))} rows found. Volley guessed the columns from their headers; change any that are wrong.</p>
+          <p class="hint">{num(length(@import.rows))} rows found. {if Enum.all?(@import.headers, &(&1 == "")), do: "There is no header row, so nobody is left out. Say what each column holds.", else: "Volley guessed the columns from their headers; change any that are wrong."}</p>
           <div class="map-grid">
             <label :for={{field, label} <- @fields} class="field">
               <span>{label}{if field == :phone, do: " (needed)"}</span>
