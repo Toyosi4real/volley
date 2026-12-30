@@ -69,7 +69,23 @@ defmodule Volley.Messaging do
     # A receipt never overturns a final state, and can arrive before our own "sent".
     case Repo.update_all(from(x in Message, where: x.id == ^ref and x.status in ["sending", "sent"], select: x), set: set) do
       {1, [m]} -> changed(m); :ok
-      _ -> :ignored
+      _ -> if status == "delivered", do: found_delivered(ref, now), else: :ignored
+    end
+  end
+
+  # A message marked failed because nobody knew whether it had gone (a restart,
+  # a lost connection) never got a `sent_at`. A delivery receipt settles it.
+  defp found_delivered(ref, now) do
+    q = from x in Message, where: x.id == ^ref and x.status == "failed" and is_nil(x.sent_at), select: x
+
+    case Repo.update_all(q, set: [status: "delivered", error: nil, sent_at: now, delivered_at: now, updated_at: now]) do
+      {1, [m]} ->
+        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [cost_micros: m.segments * Settings.price_micros()])
+        changed(m)
+        :ok
+
+      _ ->
+        :ignored
     end
   end
 

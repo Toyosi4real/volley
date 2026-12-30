@@ -181,4 +181,15 @@ defmodule Volley.MessagingTest do
     assert %{unsent: 1, interrupted: 0} = Volley.Campaigns.Scheduler.recover()
     assert %{status: "failed", error: "Not sent: Volley restarted while the carrier was busy"} = Repo.get(Message, m.id)
   end
+
+  test "a receipt settles a message that was marked failed because nobody knew whether it had gone" do
+    {c, _} = sent_campaign(1)
+    m = Repo.one(from m in Message, where: m.campaign_id == ^c.id)
+    Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [status: "failed", error: "Interrupted by a restart: it may or may not have been sent", sent_at: nil, cost_micros: 0])
+
+    assert :ignored = Messaging.record_status(m.id, "failed", "late")
+    assert :ok = Messaging.record_status(m.id, "delivered", nil)
+    assert %{status: "delivered", error: nil, cost_micros: 8300, sent_at: %DateTime{}} = Repo.get(Message, m.id)
+    assert %{delivered: 1, failed: 0} = Campaigns.stats(c.id)
+  end
 end

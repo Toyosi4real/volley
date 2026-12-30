@@ -62,7 +62,8 @@ screen updates live as messages go out.
 - **A rate limit** per campaign, from 1 to 100 messages a second, kept by a token bucket.
 - **One message each.** A unique index makes it impossible for a campaign to text the same person twice.
 - **Restarts.** A campaign that was sending when the server stopped carries on when it starts again. A
-  message that was in the carrier's hands at that moment is marked failed rather than sent a second time.
+  message that was in the carrier's hands at that moment is marked failed rather than sent a second time,
+  and corrected to delivered if the carrier's receipt says it arrived after all.
 - **All of it holds during an A/B test.** The test groups and the winner go out at the campaign's pace and
   inside each person's sending hours; someone who opts out while held back is never texted; nobody gets
   both versions; and a test interrupted by a restart resumes with the same groups and the same deadline.
