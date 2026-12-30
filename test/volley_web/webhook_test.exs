@@ -99,4 +99,17 @@ defmodule VolleyWeb.WebhookTest do
     assert %{status: "subscribed", unread: 2} = Audience.get_contact(contact.id)
     assert ["STOP", "START"] = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(contact.id), do: b)
   end
+
+  test "a picture sent with or without words says so in the conversation", %{conn: conn, contact: contact} do
+    say = fn body, sid, n -> signed(conn, "/webhooks/twilio/inbound", %{"From" => contact.phone, "Body" => body, "MessageSid" => sid, "NumMedia" => n}) end
+    say.("", "SMp1", "1")
+    say.("Like these?", "SMp2", "2")
+    say.("No picture", "SMp3", "0")
+    bodies = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(contact.id), do: b)
+    assert bodies == ["[1 picture or file attached, not shown here]", "Like these?\n[2 pictures or files attached, not shown here]", "No picture"]
+
+    # The note is for people to read; the keyword is still found beside it.
+    say.("STOP", "SMp4", "1")
+    assert Audience.get_contact(contact.id).status == "opted_out"
+  end
 end

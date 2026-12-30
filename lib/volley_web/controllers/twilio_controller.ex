@@ -17,12 +17,14 @@ defmodule VolleyWeb.TwilioController do
   def status(conn, _), do: send_resp(conn, 204, "")
 
   def inbound(conn, %{"From" => from, "Body" => body} = params) do
-    Volley.Messaging.receive_inbound(from, body, params["MessageSid"])
+    media = case Integer.parse(params["NumMedia"] || "0") do {n, _} -> n; :error -> 0 end
+    Volley.Messaging.receive_inbound(from, body, id: params["MessageSid"], media: media)
     # An empty response: Volley sends any automatic reply itself.
     conn |> put_resp_content_type("text/xml") |> send_resp(200, "<Response></Response>")
   end
 
   def inbound(conn, _), do: send_resp(conn, 400, "")
+
 
   defp verify(conn, _opts) do
     cfg = Twilio.config()
