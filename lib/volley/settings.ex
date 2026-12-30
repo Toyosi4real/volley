@@ -48,7 +48,10 @@ defmodule Volley.Settings do
       end
 
     if errors == %{} do
+      before = all()
       Enum.each(params, fn {k, v} -> put(k, String.trim(to_string(v))) end)
+      after_change = all()
+      if Enum.any?(["quiet_start", "quiet_end", "default_timezone"], &(before[&1] != after_change[&1])), do: Volley.Campaigns.recheck_hours()
       :ok
     else
       {:error, errors}

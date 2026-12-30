@@ -318,4 +318,26 @@ defmodule Volley.CampaignsTest do
     assert_receive {:sms, %{to: ^phone}, _}, 4000
     assert {400, _} = Campaigns.waiting(c.id)
   end
+
+  test "changing the sending hours lets go of people held under the old ones, but not of a retry's delay" do
+    now = DateTime.utc_now()
+    minute = now.hour * 60 + now.minute
+    # shut now: a one-minute window that is not this one
+    shut = if minute < 720, do: 1400, else: 10
+    Settings.put("default_timezone", "Etc/UTC")
+    Settings.put("quiet_start", to_string(shut))
+    Settings.put("quiet_end", to_string(shut + 1))
+
+    {list, _} = list_with(3)
+    {:ok, c} = Campaigns.launch(campaign(list, %{quiet_hours: true}))
+    eventually(fn -> match?({3, _}, Campaigns.waiting(c.id)) end)
+    [busy | _] = Campaigns.recipients(c.id)
+    Repo.update_all(from(m in Message, where: m.id == ^busy.id), set: [error: "The carrier is busy (503)"])
+
+    :ok = Settings.update(%{"workspace" => "Renamed"})
+    refute_receive {:sms, _, _}, 150
+    :ok = Settings.update(%{"quiet_start" => "0", "quiet_end" => "1440"})
+    eventually(fn -> Campaigns.stats(c.id).sent == 2 end)
+    assert Repo.get(Message, busy.id).status == "queued"
+  end
 end

@@ -220,6 +220,17 @@ defmodule Volley.Campaigns do
     Repo.one(from m in Message, where: m.campaign_id == ^id and m.status == "queued" and m.not_before > ^DateTime.add(now, 90), select: {count(), min(m.not_before)})
   end
 
+  @doc """
+  Lets go of messages held for their recipient's sending hours, so a running
+  campaign looks at each of them again. Called when the hours change: people
+  held under the old ones may be textable now. A message waiting for a busy
+  carrier carries that carrier's answer, and keeps its delay.
+  """
+  def recheck_hours do
+    {n, _} = Repo.update_all(from(m in Message, where: m.kind == "campaign" and m.status == "queued" and is_nil(m.error) and not is_nil(m.not_before)), set: [not_before: nil])
+    n
+  end
+
   def failure_reasons(id) do
     Repo.all(from m in Message, where: m.campaign_id == ^id and m.status == "failed", group_by: m.error, order_by: [desc: count()], select: {m.error, count()}, limit: 8)
   end

@@ -137,7 +137,7 @@ defmodule Volley.Campaigns.Runner do
 
       campaign.quiet_hours and match?({:wait, _}, QuietHours.check(DateTime.utc_now(), zone, window)) ->
         {:wait, at} = QuietHours.check(DateTime.utc_now(), zone, window)
-        set(m, not_before: at)
+        set(m, not_before: at, error: nil)
         false
 
       true ->
