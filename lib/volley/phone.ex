@@ -30,13 +30,14 @@ defmodule Volley.Phone do
   def normalize(raw, country \\ "US")
 
   def normalize(raw, country) when is_binary(raw) do
-    trimmed = String.trim(raw)
+    trimmed = tidy(raw)
     # "+44 (0)20 7946 0958": the bracketed zero is only dialled inside the country
     trimmed = if trimmed =~ ~r/^(\+|00)/, do: String.replace(trimmed, ~r/\(\s*0\s*\)/, ""), else: trimmed
-    cleaned = String.replace(trimmed, ~r/[\s\-\.\(\)\x{00A0}]/u, "")
+    cleaned = String.replace(trimmed, ~r/[\s\-\.\(\)\/]/u, "")
 
     cond do
       trimmed == "" -> {:error, "empty"}
+      trimmed =~ ~r/^\d([.,]\d+)?e\+?\d+$/i -> {:error, "a spreadsheet shortened it and the digits are lost; format the column as text and export it again"}
       String.match?(cleaned, ~r/[^\d+]/) -> {:error, "contains letters or symbols"}
       String.starts_with?(cleaned, "+") -> international(String.slice(cleaned, 1..-1//1))
       String.starts_with?(cleaned, "00") -> international(String.slice(cleaned, 2..-1//1))
@@ -45,6 +46,19 @@ defmodule Volley.Phone do
   end
 
   def normalize(_, _), do: {:error, "empty"}
+
+  # What copying leaves around a number: invisible marks from address books and
+  # web pages, typographic dashes and spaces, a "tel:" link, and the ".0" a
+  # spreadsheet adds when it takes the column for decimals.
+  defp tidy(raw) do
+    raw
+    |> String.replace(~r/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{FEFF}]/u, "")
+    |> String.replace(~r/[\x{2010}-\x{2015}\x{2212}]/u, "-")
+    |> String.replace(~r/[\x{00A0}\x{2000}-\x{200A}\x{202F}\x{3000}]/u, " ")
+    |> String.trim()
+    |> String.replace(~r/^tel:\s*/i, "")
+    |> String.replace(~r/^(\+?\d{7,15})\.0+$/, "\\1")
+  end
 
   defp international(digits) do
     digits = drop_trunk_zero(digits)

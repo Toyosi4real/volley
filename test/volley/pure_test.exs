@@ -61,6 +61,18 @@ defmodule Volley.PureTest do
       end
     end
 
+    test "sees through what copying and spreadsheets do to a number" do
+      for raw <- ["\u202A+1 415-555-0123\u202C", "415\u2011555\u20110123", "(415)\u202F555\u20130123", "tel:+14155550123", "14155550123.0", "4155550123.00", "415/555/0123"],
+          do: assert({raw, Phone.normalize(raw)} == {raw, {:ok, "+14155550123"}})
+
+      # The added zero would otherwise pass as an eleventh digit, and reach a stranger.
+      assert Phone.normalize("1511234567.0", "DE") == {:ok, "+491511234567"}
+      # A dot that is punctuation is still only that.
+      assert Phone.normalize("415.555.0100") == {:ok, "+14155550100"}
+
+      for raw <- ["4.15556E+09", "1,41556e+10"], do: assert({:error, "a spreadsheet shortened it" <> _} = Phone.normalize(raw))
+    end
+
     test "says why a number is refused" do
       assert {:error, "empty"} = Phone.normalize("")
       assert {:error, "empty"} = Phone.normalize(nil)
