@@ -69,6 +69,18 @@ defmodule Volley.MessagingTest do
     assert Audience.get_contact(a.id).status == "subscribed"
   end
 
+  test "YES or START from someone who never opted out is an ordinary reply, not answered automatically" do
+    {c, [contact]} = sent_campaign()
+    assert_receive {:sms, %{kind: "campaign"}, _}
+
+    {:ok, inbound} = Messaging.receive_inbound(contact.phone, "Yes")
+    assert inbound.campaign_id == c.id
+    {:ok, _} = Messaging.receive_inbound(contact.phone, "START")
+    refute_receive {:sms, _, _}, 100
+    assert %{status: "subscribed", unread: 2} = Audience.get_contact(contact.id)
+    assert %{replied: 1} = Campaigns.stats(c.id)
+  end
+
   test "HELP gets the help text and changes nothing; ordinary words do nothing automatic" do
     {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
     Messaging.receive_inbound(c.phone, "help")

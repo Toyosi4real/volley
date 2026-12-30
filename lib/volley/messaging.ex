@@ -72,7 +72,7 @@ defmodule Volley.Messaging do
   @doc """
   A text from a person. Unknown senders become contacts. STOP and its
   relatives unsubscribe, START resubscribes, HELP gets the help text; each of
-  those is answered automatically.
+  those is answered automatically, START only for someone who had opted out.
   """
   def receive_inbound(from, body) when is_binary(body) do
     settings = Settings.all()
@@ -102,8 +102,9 @@ defmodule Volley.Messaging do
           if Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword")), do: auto_reply(contact, settings["stop_reply"], settings)
 
         :start ->
-          Audience.opt_in(contact)
-          auto_reply(contact, settings["start_reply"], settings)
+          # Answered only when it changed something. "Yes" from someone who never
+          # opted out is an answer to the campaign, not a request to rejoin.
+          if Audience.opt_in(contact), do: auto_reply(contact, settings["start_reply"], settings)
 
         :help ->
           auto_reply(contact, settings["help_reply"], settings)
