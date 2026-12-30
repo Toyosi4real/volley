@@ -224,10 +224,13 @@ defmodule Volley.Campaigns do
   Lets go of messages held for their recipient's sending hours, so a running
   campaign looks at each of them again. Called when the hours change: people
   held under the old ones may be textable now. A message waiting for a busy
-  carrier carries that carrier's answer, and keeps its delay.
+  carrier carries that carrier's answer, and keeps its delay. With a contact
+  id, only that person's messages.
   """
-  def recheck_hours do
-    {n, _} = Repo.update_all(from(m in Message, where: m.kind == "campaign" and m.status == "queued" and is_nil(m.error) and not is_nil(m.not_before)), set: [not_before: nil])
+  def recheck_hours(contact_id \\ nil) do
+    held = from m in Message, where: m.kind == "campaign" and m.status == "queued" and is_nil(m.error) and not is_nil(m.not_before)
+    held = if contact_id, do: from(m in held, where: m.contact_id == ^contact_id), else: held
+    {n, _} = Repo.update_all(held, set: [not_before: nil])
     n
   end
 

@@ -268,4 +268,29 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#settings") |> render_submit()
     assert Settings.quiet_window() == {600, 1440}
   end
+
+  test "a contact is edited, and deleted only after asking", %{conn: conn} do
+    {_list, [c]} = list_with(1, "Newsletter")
+    {:ok, vip} = Audience.create_list(%{name: "VIP"})
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element("#c-#{c.id}") |> render_click()
+    html = view |> element("#contact button", "Edit") |> render_click()
+    assert html =~ "+1 (415) 555-0101"
+
+    html = view |> form("#edit-form", %{"contact" => %{"first_name" => "Zora", "timezone" => "Mars"}}) |> render_submit()
+    assert html =~ "That is not a known time zone"
+    # what was typed is still there to correct
+    assert html =~ ~s(value="Zora")
+
+    html = render_submit(view, "save-contact", %{"contact" => %{"first_name" => "Zora", "timezone" => "Pacific", "tags" => "vip, , new"}, "lists" => %{"#{vip.id}" => "true"}})
+    assert html =~ "America/Los_Angeles"
+    assert %{first_name: "Zora", tags: ["vip", "new"]} = Audience.get_contact(c.id)
+    assert [%{name: "VIP"}] = Audience.contact_lists(c.id)
+
+    html = view |> element("#contact button", "Delete") |> render_click()
+    assert html =~ "Delete Zora?"
+    assert Audience.get_contact(c.id)
+    view |> element("#ask-delete button", "Delete contact") |> render_click()
+    assert Audience.get_contact(c.id) == nil
+  end
 end

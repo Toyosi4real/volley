@@ -86,6 +86,15 @@ defmodule VolleyWeb.CoreComponents do
     """
   end
 
+  attr :id, :string, default: "zones"
+
+  @doc "Suggestions for a time zone field, which takes `list={id}`."
+  def zone_list(assigns) do
+    ~H"""
+    <datalist id={@id}><option :for={z <- Volley.QuietHours.common_zones()} value={z} /></datalist>
+    """
+  end
+
   attr :title, :string, required: true
   attr :body, :string, required: true
   attr :icon, :string, default: "inbox"

@@ -164,4 +164,28 @@ defmodule Volley.AudienceTest do
     assert ids.("+44 (0)20 7946") == [b.id]
     assert ids.("0") == []
   end
+
+  test "a contact can be corrected: details, lists, and the number unless they opted out with it" do
+    {:ok, old} = Audience.create_list(%{name: "Old"})
+    {:ok, new} = Audience.create_list(%{name: "New"})
+    {:ok, c} = Audience.create_contact(%{phone: "4155550101", first_name: "Amra", tags: ["vip"]}, old.id)
+
+    assert {:ok, c} = Audience.update_contact(c, %{"first_name" => "Amara", "timezone" => "Pacific", "company" => "", "phone" => "(415) 555-0109"}, [new.id])
+    assert %{first_name: "Amara", timezone: "America/Los_Angeles", phone: "+14155550109", tags: ["vip"]} = c
+    assert [%{name: "New"}] = Audience.contact_lists(c.id)
+    assert {:error, %{errors: [timezone: _]}} = Audience.update_contact(c, %{"timezone" => "Mars"})
+    {:ok, c} = Audience.update_contact(c, %{"timezone" => ""})
+    assert c.timezone == nil
+    assert [%{name: "New"}] = Audience.contact_lists(c.id)
+
+    {:ok, other} = Audience.create_contact(%{phone: "4155550102"})
+    assert {:error, %{errors: [phone: {"is already one of your contacts", _}]}} = Audience.update_contact(other, %{"phone" => "4155550109"})
+
+    # An opt-out belongs to the number: it cannot be edited away, nor dodged by taking the number over.
+    Audience.opt_out(other, "manual")
+    assert {:error, %{errors: [phone: {"cannot be changed" <> _, _}]}} = Audience.update_contact(other, %{"phone" => "4155550103"})
+    assert {:ok, %{last_name: "Ng", status: "opted_out"}} = Audience.update_contact(other, %{"last_name" => "Ng", "phone" => "+1 415 555 0102"})
+    Audience.delete_contact(other.id)
+    assert {:ok, %{status: "opted_out"}} = Audience.update_contact(c, %{"phone" => "4155550102"})
+  end
 end

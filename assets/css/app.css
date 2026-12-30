@@ -201,11 +201,17 @@ input[type="text"], input[type="tel"], input[type="search"], input[type="time"],
 textarea { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
 input:hover, select:hover, textarea:hover { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
+input[readonly] { background: var(--raised); color: var(--muted); }
 input.bad, select.bad, textarea.bad { border-color: var(--failed); }
 input[type="range"] { width: 100%; accent-color: var(--focus); height: 24px; }
 ::placeholder { color: color-mix(in srgb, var(--muted) 75%, transparent); }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .field-row.three { grid-template-columns: 1fr 1fr 1.6fr; }
+.picks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.picks legend { font-size: 12.5px; font-weight: 580; color: var(--ink-2); padding: 0; margin-bottom: 6px; }
+.picks label { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; cursor: pointer; }
+.picks label:hover { border-color: var(--ink-2); } .picks label:has(input:checked) { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 8%, var(--surface)); }
+.picks input { accent-color: var(--focus); }
 .hint { color: var(--muted); font-size: 12.5px; }
 .hint.strong { color: var(--failed); font-weight: 560; }
 .lede { color: var(--ink-2); }

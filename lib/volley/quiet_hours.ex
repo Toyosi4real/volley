@@ -49,6 +49,16 @@ defmodule Volley.QuietHours do
   def valid_zone?(zone) when is_binary(zone), do: match?({:ok, _}, DateTime.now(zone, Tz.TimeZoneDatabase))
   def valid_zone?(_), do: false
 
+  @doc "Zones worth suggesting in a form, the American ones first. Any other is accepted too."
+  def common_zones do
+    ~w(America/New_York America/Chicago America/Denver America/Phoenix America/Los_Angeles America/Anchorage Pacific/Honolulu
+       America/Toronto America/Vancouver America/Halifax America/Mexico_City America/Sao_Paulo America/Bogota America/Argentina/Buenos_Aires
+       Europe/London Europe/Dublin Europe/Lisbon Europe/Paris Europe/Berlin Europe/Madrid Europe/Rome Europe/Amsterdam Europe/Stockholm Europe/Athens
+       Africa/Lagos Africa/Accra Africa/Nairobi Africa/Johannesburg Africa/Cairo
+       Asia/Dubai Asia/Karachi Asia/Kolkata Asia/Dhaka Asia/Singapore Asia/Manila Asia/Hong_Kong Asia/Tokyo Asia/Seoul
+       Australia/Perth Australia/Adelaide Australia/Brisbane Australia/Sydney Pacific/Auckland)
+  end
+
   # What people and CRMs write instead of a zone's proper name. The short ones
   # come before the zones of the same name: "EST" exists, but as five hours
   # behind all year, an hour wrong for New York every summer.

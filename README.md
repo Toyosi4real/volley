@@ -27,6 +27,8 @@ screen updates live as messages go out.
 - Time zones are read as people write them (`America/Chicago`, `Pacific Time`, `EST`), and ones that cannot be
   made out are pointed out before the import, because sending hours depend on them.
 - Lists, tags, search by name, company, tag or number, written any way (`07911 123456` finds `+447911123456`).
+- Correct a contact's details, number and lists by hand. The number of someone who opted out cannot be edited,
+  because the opt-out belongs to it.
 
 **Campaigns**
 - A composer with merge fields (`{{first_name|there}}`), a live preview for a real contact, and a running

@@ -77,7 +77,7 @@ defmodule Volley.Audience do
   def get_contact_by_phone(phone), do: Repo.get_by(Contact, phone: phone)
 
   def contact_lists(contact_id) do
-    Repo.all(from l in ContactList, join: m in "list_members", on: m.list_id == l.id, where: m.contact_id == ^contact_id, order_by: l.name, select: l.name)
+    Repo.all(from l in ContactList, join: m in "list_members", on: m.list_id == l.id, where: m.contact_id == ^contact_id, order_by: l.name, select: %{id: l.id, name: l.name})
   end
 
   def count_contacts(opts \\ %{}), do: opts |> contacts_query() |> exclude(:order_by) |> Repo.aggregate(:count)
@@ -137,6 +137,44 @@ defmodule Volley.Audience do
       restore_opt_outs([contact.phone])
       {:ok, get_contact(contact.id)}
     end
+  end
+
+  @doc """
+  Corrects a contact's details and, when `list_ids` is given, which lists
+  they are on. The number of someone who opted out cannot be changed: the
+  opt-out belongs to it. A new number that opted out in the past still is.
+  """
+  def update_contact(%Contact{} = contact, attrs, list_ids \\ nil) do
+    contact = get_contact(contact.id) || contact
+    changeset = Contact.changeset(contact, attrs, Settings.get("default_country"))
+    moved? = Ecto.Changeset.changed?(changeset, :phone)
+
+    changeset =
+      if moved? and contact.status == "opted_out",
+        do: Ecto.Changeset.add_error(changeset, :phone, "cannot be changed, because they opted out with it"),
+        else: changeset
+
+    result =
+      Repo.transaction(fn ->
+        with {:ok, updated} <- Repo.update(changeset, stale_error_field: :phone, stale_error_message: "belongs to a contact who was just deleted") do
+          if moved?, do: restore_opt_outs([updated.phone])
+          if list_ids, do: set_lists(updated.id, list_ids)
+          # Messages held for the old time zone's morning are looked at again.
+          if updated.timezone != contact.timezone, do: Volley.Campaigns.recheck_hours(updated.id)
+          get_contact(updated.id)
+        else
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end)
+
+    if match?({:ok, _}, result), do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    result
+  end
+
+  defp set_lists(contact_id, list_ids) do
+    Repo.delete_all(from m in "list_members", where: m.contact_id == ^contact_id and m.list_id not in ^list_ids)
+    known = Repo.all(from l in ContactList, where: l.id in ^list_ids, select: l.id)
+    Repo.insert_all("list_members", Enum.map(known, &%{list_id: &1, contact_id: contact_id}), on_conflict: :nothing)
   end
 
   @doc """

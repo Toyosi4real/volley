@@ -88,8 +88,9 @@ defmodule VolleyWeb.SettingsLive do
             <div class="field-row three">
               <label class="field"><span>From</span><input type="time" name="s[quiet_start_t]" value={@s["quiet_start_t"]} class={@errors["quiet_start"] && "bad"} /><em :if={@errors["quiet_start"]}>Choose a start time.</em></label>
               <label class="field"><span>Until</span><input type="time" name="s[quiet_end_t]" value={@s["quiet_end_t"]} class={@errors["quiet_end"] && "bad"} /><em :if={@errors["quiet_end"]}>{if @errors["quiet_end"] =~ "later", do: "The end must be later than the start.", else: "Choose an end time."}</em></label>
-              <label class="field"><span>Time zone for contacts without one</span><input type="text" name="s[default_timezone]" value={@s["default_timezone"]} class={@errors["default_timezone"] && "bad"} /><em :if={@errors["default_timezone"]}>That {@errors["default_timezone"]}.</em></label>
+              <label class="field"><span>Time zone for contacts without one</span><input type="text" name="s[default_timezone]" value={@s["default_timezone"]} list="zones" class={@errors["default_timezone"] && "bad"} /><em :if={@errors["default_timezone"]}>That {@errors["default_timezone"]}.</em></label>
             </div>
+            <.zone_list />
             <p class="hint">US law (TCPA) forbids marketing texts before 8am or after 9pm in the recipient's time. A narrower window leaves room for a wrong time zone.</p>
           </section>
 

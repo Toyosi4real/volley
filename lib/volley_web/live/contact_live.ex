@@ -9,7 +9,7 @@ defmodule VolleyWeb.ContactLive do
 
     {:ok,
      socket
-     |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, reload_pending: false, ask_list: nil)
+     |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, form: %{}, form_lists: [], reload_pending: false, ask_list: nil)
      |> assign(import: nil, fields: @fields)
      |> allow_upload(:csv, accept: ~w(.csv .txt), max_entries: 1, max_file_size: 25_000_000, auto_upload: true)
      |> load()}
@@ -30,23 +30,35 @@ defmodule VolleyWeb.ContactLive do
 
   def handle_event("more", _, socket), do: {:noreply, socket |> assign(limit: socket.assigns.limit + 100) |> load()}
   def handle_event("open", %{"modal" => "import"}, socket), do: {:noreply, assign(socket, modal: "import", import: new_import(socket))}
-  def handle_event("open", %{"modal" => m}, socket), do: {:noreply, assign(socket, modal: m, form_errors: %{})}
+  def handle_event("open", %{"modal" => m}, socket), do: {:noreply, assign(socket, modal: m, form_errors: %{}, form: %{})}
   def handle_event("close", _, socket), do: {:noreply, assign(socket, modal: nil, selected: nil, ask_list: nil, import: nil)}
 
   def handle_event("select", %{"id" => id}, socket) do
     case Audience.get_contact(String.to_integer(id)) do
       nil -> {:noreply, load(socket)}
-      c -> {:noreply, assign(socket, selected: %{contact: c, lists: Audience.contact_lists(c.id)}, modal: "contact")}
+      c -> {:noreply, show(socket, c)}
     end
   end
 
   def handle_event("add", %{"contact" => params}, socket) do
-    params = Map.update(params, "tags", [], fn t -> t |> String.split(",", trim: true) |> Enum.map(&String.trim/1) end)
-    params = if params["timezone"] in [nil, ""], do: Map.delete(params, "timezone"), else: params
-
-    case Audience.create_contact(params, socket.assigns.list_id) do
+    case Audience.create_contact(with_tags(params), socket.assigns.list_id) do
       {:ok, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} added.") |> load()}
-      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs))}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
+    end
+  end
+
+  def handle_event("edit", _, socket) do
+    %{contact: c, lists: lists} = socket.assigns.selected
+    form = %{"phone" => Volley.Phone.pretty(c.phone), "first_name" => c.first_name, "last_name" => c.last_name, "company" => c.company, "email" => c.email, "timezone" => c.timezone, "tags" => Enum.join(c.tags, ", ")}
+    {:noreply, assign(socket, modal: "edit", form: form, form_errors: %{}, form_lists: Enum.map(lists, & &1.id))}
+  end
+
+  def handle_event("save-contact", %{"contact" => params} = all, socket) do
+    list_ids = for {id, "true"} <- Map.get(all, "lists", %{}), do: String.to_integer(id)
+
+    case Audience.update_contact(socket.assigns.selected.contact, with_tags(params), list_ids) do
+      {:ok, c} -> {:noreply, socket |> put_flash(:info, "#{contact_name(c)} saved.") |> show(c) |> load()}
+      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params, form_lists: list_ids)}
     end
   end
 
@@ -147,6 +159,10 @@ defmodule VolleyWeb.ContactLive do
     end
   end
 
+  defp show(socket, c), do: assign(socket, selected: %{contact: c, lists: Audience.contact_lists(c.id)}, modal: "contact")
+
+  defp with_tags(params), do: Map.update(params, "tags", [], fn t -> t |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq() end)
+
   defp new_import(socket) do
     target = if socket.assigns.list_id, do: to_string(socket.assigns.list_id), else: "new"
     %{step: :upload, headers: [], rows: [], mapping: %{}, plan: nil, target: target, new_list: "", result: nil, error: nil, pasted: ""}
@@ -238,18 +254,26 @@ defmodule VolleyWeb.ContactLive do
 
       <.modal :if={@modal == "add"} id="add" title="Add a contact" sub={@current && "They will be added to #{@current.name}."} on_close={JS.push("close")}>
         <form id="add-form" phx-submit="add" class="form" autocomplete="off">
-          <label class="field"><span>Phone number</span><input type="tel" name="contact[phone]" placeholder="(415) 555-0123" required class={@form_errors["phone"] && "bad"} phx-mounted={JS.focus()} /><em :if={@form_errors["phone"]}>That {@form_errors["phone"]}.</em></label>
-          <div class="field-row">
-            <label class="field"><span>First name</span><input type="text" name="contact[first_name]" maxlength="80" /></label>
-            <label class="field"><span>Last name</span><input type="text" name="contact[last_name]" maxlength="80" /></label>
-          </div>
-          <div class="field-row">
-            <label class="field"><span>Company</span><input type="text" name="contact[company]" /></label>
-            <label class="field"><span>Time zone</span><input type="text" name="contact[timezone]" placeholder={@zone} class={@form_errors["timezone"] && "bad"} /><em :if={@form_errors["timezone"]}>That {@form_errors["timezone"]}, e.g. America/Chicago.</em></label>
-          </div>
-          <label class="field"><span>Tags, separated by commas</span><input type="text" name="contact[tags]" placeholder="vip, in-store" /></label>
+          <.contact_fields form={@form} errors={@form_errors} zone={@zone} />
         </form>
         <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="add-form" type="submit">Add contact</button></:footer>
+      </.modal>
+
+      <.modal :if={@modal == "edit" and @selected} id="edit" title={"Edit #{contact_name(@selected.contact)}"} on_close={JS.push("close")}>
+        <form id="edit-form" phx-submit="save-contact" class="form" autocomplete="off">
+          <.contact_fields form={@form} errors={@form_errors} zone={@zone} fixed_phone={@selected.contact.status == "opted_out"} />
+          <fieldset :if={@lists != []} class="field picks">
+            <legend>Lists</legend>
+            <label :for={l <- @lists}><input type="checkbox" name={"lists[#{l.id}]"} value="true" checked={l.id in @form_lists} /><span>{l.name}</span></label>
+          </fieldset>
+        </form>
+        <:footer><button class="btn" phx-click="select" phx-value-id={@selected.contact.id}>Cancel</button><button class="btn primary" form="edit-form" type="submit">Save</button></:footer>
+      </.modal>
+
+      <.modal :if={@modal == "delete-contact" and @selected} id="ask-delete" title={"Delete #{contact_name(@selected.contact)}?"} on_close={JS.push("close")}>
+        <p>Their details, their conversation and their place in past campaign reports are removed for good.{if @selected.contact.status == "opted_out", do: " Their number stays blocked, so importing it again will not make it textable."}</p>
+        <p :if={@selected.contact.status == "subscribed"} class="hint">To stop texting them, mark them as opted out instead: a deleted contact can be imported again and texted.</p>
+        <:footer><button class="btn" phx-click="select" phx-value-id={@selected.contact.id}>Keep them</button><button class="btn danger solid" phx-click="delete-contact">Delete contact</button></:footer>
       </.modal>
 
       <.modal :if={@modal == "list"} id="list" title="New list" sub="A list is the audience of a campaign." on_close={JS.push("close")}>
@@ -277,15 +301,16 @@ defmodule VolleyWeb.ContactLive do
           <div><dt>Company</dt><dd>{@selected.contact.company || "–"}</dd></div>
           <div><dt>Email</dt><dd>{@selected.contact.email || "–"}</dd></div>
           <div><dt>Time zone</dt><dd>{@selected.contact.timezone || "#{@zone} (workspace default)"}</dd></div>
-          <div><dt>Lists</dt><dd>{if @selected.lists == [], do: "None", else: Enum.join(@selected.lists, ", ")}</dd></div>
+          <div><dt>Lists</dt><dd>{if @selected.lists == [], do: "None", else: Enum.map_join(@selected.lists, ", ", & &1.name)}</dd></div>
           <div><dt>Tags</dt><dd><span :for={t <- @selected.contact.tags} class="tag">{t}</span>{if @selected.contact.tags == [], do: "–"}</dd></div>
         </dl>
         <p :if={@selected.contact.status == "opted_out"} class="hint">Only they can undo this, by texting START to your number. Deleting them does not: the number stays blocked.</p>
         <:footer>
-          <button class="btn danger" phx-click="delete-contact">Delete</button>
+          <button class="btn danger" phx-click="open" phx-value-modal="delete-contact">Delete</button>
           <span class="grow"></span>
           <.link :if={@selected.contact.last_inbound_at} navigate={~p"/inbox/#{@selected.contact.id}"} class="btn">Open conversation</.link>
           <button :if={@selected.contact.status == "subscribed"} class="btn" phx-click="opt-out"><.icon name="ban" />Mark as opted out</button>
+          <button class="btn primary" phx-click="edit">Edit</button>
         </:footer>
       </.modal>
 
@@ -389,6 +414,36 @@ defmodule VolleyWeb.ContactLive do
         </:footer>
       </.modal>
     </Layouts.app>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :errors, :map, required: true
+  attr :zone, :string, required: true
+  attr :fixed_phone, :boolean, default: false
+
+  # A contact's details, for adding one and for correcting one.
+  defp contact_fields(assigns) do
+    ~H"""
+    <label class="field">
+      <span>Phone number</span>
+      <input type="tel" name="contact[phone]" value={@form["phone"]} placeholder="(415) 555-0123" required readonly={@fixed_phone} class={@errors["phone"] && "bad"} phx-mounted={!@fixed_phone && JS.focus()} />
+      <em :if={@errors["phone"]}>That {@errors["phone"]}.</em>
+      <small :if={@fixed_phone}>They opted out with this number, so it cannot be changed.</small>
+    </label>
+    <div class="field-row">
+      <label class="field"><span>First name</span><input type="text" name="contact[first_name]" value={@form["first_name"]} maxlength="80" /></label>
+      <label class="field"><span>Last name</span><input type="text" name="contact[last_name]" value={@form["last_name"]} maxlength="80" /></label>
+    </div>
+    <div class="field-row">
+      <label class="field"><span>Company</span><input type="text" name="contact[company]" value={@form["company"]} maxlength="200" /></label>
+      <label class="field"><span>Email</span><input type="text" inputmode="email" name="contact[email]" value={@form["email"]} maxlength="200" /></label>
+    </div>
+    <div class="field-row">
+      <label class="field"><span>Time zone</span><input type="text" name="contact[timezone]" value={@form["timezone"]} list="zones" placeholder={@zone} class={@errors["timezone"] && "bad"} /><em :if={@errors["timezone"]}>That {@errors["timezone"]}, e.g. America/Chicago.</em></label>
+      <label class="field"><span>Tags, separated by commas</span><input type="text" name="contact[tags]" value={@form["tags"]} placeholder="vip, in-store" /></label>
+    </div>
+    <.zone_list />
     """
   end
 end
