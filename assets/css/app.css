@@ -526,6 +526,7 @@ input[type="range"] { width: 100%; accent-color: var(--focus); height: 24px; }
   .back-btn { display: grid; }
   .thread-body { padding: 14px; }
   .thread > header, .reply { padding-left: 14px; padding-right: 14px; }
+  .thread > header .pill.s-subscribed { display: none; }
   .toasts { left: 14px; right: 14px; bottom: 78px; }
   .composer-actions .btn { flex: 1; }
   .wide-col { width: auto; min-width: 150px; }

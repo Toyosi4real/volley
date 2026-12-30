@@ -391,4 +391,16 @@ defmodule VolleyWeb.PagesTest do
     assert search.("person44") =~ "Thanks 43"
     assert search.("zebra") =~ "Nothing found"
   end
+
+  test "someone who asks to be left alone in their own words is opted out from the conversation", %{conn: conn} do
+    {_, [c]} = list_with(1)
+    {:ok, _} = Messaging.receive_inbound(c.phone, "Please take my number out of your system")
+    {:ok, view, _} = live(conn, "/inbox/#{c.id}")
+    view |> element("button", "Opt out") |> render_click()
+    assert Audience.get_contact(c.id).status == "subscribed"
+    html = view |> element("#ask button", "Opt them out") |> render_click()
+    assert html =~ "has opted out."
+    refute has_element?(view, "#reply")
+    assert %{status: "opted_out", opt_out_source: "manual"} = Audience.get_contact(c.id)
+  end
 end

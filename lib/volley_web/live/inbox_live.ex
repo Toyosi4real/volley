@@ -6,13 +6,13 @@ defmodule VolleyWeb.InboxLive do
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "inbox")
-    {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", reload_pending: false, send_error: nil)}
+    {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", reload_pending: false, send_error: nil, ask: false)}
   end
 
   def handle_params(params, _uri, socket) do
     contact = with id when is_binary(id) <- params["id"], {n, ""} <- Integer.parse(id), do: Audience.get_contact(n), else: (_ -> nil)
     if contact, do: Messaging.mark_read(contact.id)
-    {:noreply, socket |> assign(contact: contact, draft: "", send_error: nil) |> load()}
+    {:noreply, socket |> assign(contact: contact, draft: "", send_error: nil, ask: false) |> load()}
   end
 
   def handle_info(:reload, socket) do
@@ -25,6 +25,15 @@ defmodule VolleyWeb.InboxLive do
   def handle_event("toggle-unread", _, socket), do: {:noreply, socket |> assign(only_unread: not socket.assigns.only_unread, limit: @page) |> load()}
   def handle_event("search", %{"q" => q}, socket), do: {:noreply, socket |> assign(q: q, limit: @page) |> load()}
   def handle_event("more", _, socket), do: {:noreply, socket |> assign(limit: socket.assigns.limit + @page) |> load()}
+  def handle_event("ask-opt-out", _, socket), do: {:noreply, assign(socket, ask: true)}
+  def handle_event("dismiss", _, socket), do: {:noreply, assign(socket, ask: false)}
+
+  # Someone who asks in words no keyword covers ("take my number out of your system").
+  def handle_event("opt-out", _, socket) do
+    Audience.opt_out(socket.assigns.contact, "manual")
+    {:noreply, socket |> assign(ask: false, draft: "") |> put_flash(:info, "Marked as opted out. They will not be texted again.") |> load()}
+  end
+
   def handle_event("draft", %{"body" => body}, socket), do: {:noreply, assign(socket, draft: body, send_error: nil)}
 
   def handle_event("send", %{"body" => body}, socket) do
@@ -92,6 +101,7 @@ defmodule VolleyWeb.InboxLive do
               <p>{Volley.Phone.pretty(@contact.phone)}{if @contact.company, do: " · #{@contact.company}"}</p>
             </div>
             <.pill status={@contact.status} />
+            <button :if={@contact.status == "subscribed"} type="button" class="btn small" phx-click="ask-opt-out"><.icon name="ban" />Opt out</button>
           </header>
           <div class="thread-body" id="thread-body" phx-hook="Bottom" data-count={length(@thread)}>
             <div :for={day <- @days}>
@@ -124,6 +134,10 @@ defmodule VolleyWeb.InboxLive do
           <.empty icon="reply" title="Choose a conversation" body="Pick someone on the left to read what they wrote and answer them." />
         </section>
       </div>
+      <.modal :if={@ask and @contact} id="ask" title={"Opt out #{contact_name(@contact)}?"} on_close={JS.push("dismiss")}>
+        <p>Do this when they ask to be left alone in their own words. No campaign will text them again, and nobody can reply to them from here. Only they can undo it, by texting START.</p>
+        <:footer><button class="btn" phx-click="dismiss">Not now</button><button class="btn danger solid" phx-click="opt-out">Opt them out</button></:footer>
+      </.modal>
     </Layouts.app>
     """
   end
