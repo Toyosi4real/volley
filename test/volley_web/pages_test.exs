@@ -427,4 +427,40 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "Write a reply."
     assert has_element?(view, "textarea[aria-invalid=true]")
   end
+
+  test "typing in someone who is already a contact puts them on the open list", %{conn: conn} do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550101", first_name: "Ada"})
+    {:ok, _} = Audience.create_list(%{name: "Trade show"})
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element(".list-item", "Trade show") |> render_click()
+    add = fn -> view |> element(".page-head button", "Add contact") |> render_click(); view |> element("#add-form") |> render_submit(%{"contact" => %{"phone" => "(415) 555-0101", "first_name" => "A."}}) end
+
+    assert add.() =~ "Ada was already a contact with that number, and is on Trade show now."
+    assert [%{name: "Trade show"}] = Audience.contact_lists(c.id)
+    assert Audience.get_contact(c.id).first_name == "Ada"
+
+    # With no list open there is nothing to add them to.
+    view |> element(".list-item", "All contacts") |> render_click()
+    assert add.() =~ "already"
+    assert has_element?(view, "#add-form em")
+  end
+
+  test "a list deleted in another window is noticed when adding or importing into it", %{conn: conn} do
+    {:ok, list} = Audience.create_list(%{name: "Gone soon"})
+    [adding, importing] = for _ <- 1..2 do
+      {:ok, view, _} = live(conn, "/contacts")
+      view |> element(".list-item", "Gone soon") |> render_click()
+      view
+    end
+
+    adding |> element(".page-head button", "Add contact") |> render_click()
+    importing |> element(".page-head button", "Import CSV") |> render_click()
+    importing |> element("#import-upload") |> render_submit(%{"pasted" => "phone\n4155550109\n"})
+    importing |> element("#import-map") |> render_submit(%{})
+    Audience.delete_list(list.id)
+
+    assert adding |> element("#add-form") |> render_submit(%{"contact" => %{"phone" => "4155550108"}}) =~ "That list has been deleted"
+    assert importing |> element("button", "Import 1 contact") |> render_click() =~ "deleted in the meantime"
+    assert Audience.count_contacts() == 0
+  end
 end

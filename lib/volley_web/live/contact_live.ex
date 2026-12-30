@@ -41,9 +41,17 @@ defmodule VolleyWeb.ContactLive do
   end
 
   def handle_event("add", %{"contact" => params}, socket) do
-    case Audience.create_contact(with_tags(params), socket.assigns.list_id) do
-      {:ok, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} added.") |> load()}
-      {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
+    list_id = socket.assigns.list_id
+    list = list_id && Audience.get_list(list_id)
+
+    if list_id && !list do
+      {:noreply, socket |> assign(modal: nil, list_id: nil) |> put_flash(:error, "That list has been deleted, so nobody was added to it.") |> load()}
+    else
+      case Audience.add_person(with_tags(params), list_id) do
+        {:ok, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} added.") |> load()}
+        {:already, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} was already a contact with that number, and is on #{list.name} now.") |> load()}
+        {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
+      end
     end
   end
 
@@ -146,13 +154,16 @@ defmodule VolleyWeb.ContactLive do
       case imp.target do
         "none" -> {:ok, nil}
         "new" -> with {:ok, l} <- Audience.create_list(%{name: imp.new_list}), do: {:ok, l.id}
-        id -> {:ok, String.to_integer(id)}
+        id -> if Audience.get_list(id), do: {:ok, String.to_integer(id)}, else: :gone
       end
 
     case list do
       {:ok, list_id} ->
         result = Audience.run_import(imp.plan, list_id)
         {:noreply, socket |> assign(import: %{imp | step: :done, result: result}, list_id: list_id || socket.assigns.list_id) |> load()}
+
+      :gone ->
+        {:noreply, socket |> assign(list_id: nil, import: %{imp | step: :map, target: "new", error: "That list has been deleted in the meantime. Choose another; nothing was imported yet."}) |> load()}
 
       {:error, cs} ->
         {:noreply, assign(socket, import: %{imp | step: :map, error: "The list name #{errs(cs)["name"]}."})}

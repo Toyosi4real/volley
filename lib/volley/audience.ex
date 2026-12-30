@@ -149,6 +149,24 @@ defmodule Volley.Audience do
   end
 
   @doc """
+  Adds a person typed in by hand to a list. Someone who is already a contact
+  joins the list as they are, their details untouched: `{:already, contact}`.
+  Without a list, a number that is taken is an error like any other.
+  """
+  def add_person(attrs, list_id) do
+    with {:error, cs} when list_id != nil <- create_contact(attrs, list_id),
+         {_, [constraint: :unique, constraint_name: _]} <- cs.errors[:phone],
+         %Contact{} = contact <- get_contact_by_phone(Ecto.Changeset.get_field(cs, :phone)) do
+      add_to_list(list_id, [contact.id])
+      {:already, contact}
+    else
+      {:ok, contact} -> {:ok, contact}
+      {:error, cs} -> {:error, cs}
+      _ -> create_contact(attrs, list_id)
+    end
+  end
+
+  @doc """
   Corrects a contact's details and, when `list_ids` is given, which lists
   they are on. The number of someone who opted out cannot be changed: the
   opt-out belongs to it. A new number that opted out in the past still is.
