@@ -90,8 +90,12 @@ defmodule Volley.Phone do
 
       {code, lengths, trunk} ->
         local = if String.starts_with?(digits, trunk), do: String.slice(digits, String.length(trunk)..-1//1), else: digits
+        # "447911123456": the country code with its plus left off. It is longer
+        # than any national number, so it cannot be mistaken for one.
+        abroad = if String.starts_with?(digits, code) and String.length(digits) > Enum.max(lengths), do: digits |> drop_trunk_zero() |> String.slice(String.length(code)..-1//1), else: ""
 
         cond do
+          String.length(abroad) in lengths and not String.contains?(abroad, "+") -> {:ok, "+" <> code <> abroad}
           String.contains?(digits, "+") -> {:error, "contains letters or symbols"}
           String.length(local) < Enum.min(lengths) -> {:error, "too short"}
           String.length(local) > Enum.max(lengths) -> {:error, "too long"}

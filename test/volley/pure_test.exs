@@ -73,6 +73,17 @@ defmodule Volley.PureTest do
       for raw <- ["4.15556E+09", "1,41556e+10"], do: assert({:error, "a spreadsheet shortened it" <> _} = Phone.normalize(raw))
     end
 
+    test "the default country's own code is understood without its plus" do
+      assert Phone.normalize("447911123456", "GB") == {:ok, "+447911123456"}
+      assert Phone.normalize("44 (0)7911 123456", "GB") == {:ok, "+447911123456"}
+      assert Phone.normalize("2348031234567", "NG") == {:ok, "+2348031234567"}
+      assert Phone.normalize("49 151 12345678", "DE") == {:ok, "+4915112345678"}
+      # A national number that happens to begin with the same digits stays one.
+      assert Phone.normalize("4912345678", "DE") == {:ok, "+494912345678"}
+      # Another country's code still needs the plus: nothing says it is one.
+      assert Phone.normalize("447911123456", "FR") == {:error, "too long"}
+    end
+
     test "says why a number is refused" do
       assert {:error, "empty"} = Phone.normalize("")
       assert {:error, "empty"} = Phone.normalize(nil)
