@@ -245,4 +245,20 @@ defmodule Volley.CampaignsTest do
     assert Repo.aggregate(Message, :count) == 0
     _ = Messaging
   end
+
+  test "a message the carrier was too busy for when the campaign was cancelled is cancelled too, not left queued" do
+    test = self()
+    Fake.setup(test, fn _ ->
+      send(test, {:holding, self()})
+      receive do: (:go -> {:error, :transient, "503"})
+    end)
+
+    {list, _} = list_with(1)
+    {:ok, c} = Campaigns.launch(campaign(list))
+    assert_receive {:holding, carrier}, 1000
+    {:ok, _} = Campaigns.cancel(c)
+    send(carrier, :go)
+
+    eventually(fn -> statuses(c.id) == %{"cancelled" => 1} end)
+  end
 end

@@ -4,7 +4,7 @@ defmodule Volley.Messaging do
   and taking in replies, including the keywords that unsubscribe people.
   """
   import Ecto.Query
-  alias Volley.{Repo, Message, Contact, Carrier, Audience, Settings, Keywords, Segments, Phone}
+  alias Volley.{Repo, Campaign, Message, Contact, Carrier, Audience, Settings, Keywords, Segments, Phone}
 
   @max_attempts 4
 
@@ -27,6 +27,10 @@ defmodule Volley.Messaging do
       {:error, :transient, reason} when m.attempts < @max_attempts ->
         wait = backoff_seconds(m.attempts)
         Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "queued", error: reason, not_before: DateTime.add(now(), wait), updated_at: now()])
+        # The campaign may have been cancelled while the carrier was making up
+        # its mind; its queue has already been cleared, so this one is too.
+        cancelled = from c in Campaign, where: c.status == "cancelled", select: c.id
+        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.campaign_id in subquery(cancelled)), set: [status: "cancelled", error: nil, not_before: nil])
         changed(m)
         {:retry, wait}
 
