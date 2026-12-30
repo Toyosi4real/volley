@@ -34,6 +34,19 @@ defmodule Volley.PureTest do
       assert %{segments: 1} = Segments.count(String.duplicate("👍", 35))
     end
 
+    test "a two-slot character is never split between two parts" do
+      # 152 slots, then a brace that needs two: it moves to the second part,
+      # which leaves the 153 that follow one slot short of fitting in two parts.
+      text = String.duplicate("a", 152) <> "{" <> String.duplicate("a", 152)
+      assert %{encoding: :gsm7, units: 306, segments: 3, remaining: 152} = Segments.count(text)
+      assert %{segments: 2, remaining: 0} = Segments.count(String.duplicate("a", 151) <> "{" <> String.duplicate("a", 153))
+
+      # The same for an emoji across the 67-unit boundary of a Unicode message.
+      text = String.duplicate("я", 66) <> "👍" <> String.duplicate("я", 66)
+      assert %{encoding: :ucs2, units: 134, segments: 3, remaining: 66} = Segments.count(text)
+      assert %{segments: 2, remaining: 0} = Segments.count(String.duplicate("я", 65) <> "👍" <> String.duplicate("я", 67))
+    end
+
     test "simplify turns typographic characters into GSM ones" do
       text = Segments.simplify("“Don’t” wait — 50% off…")
       assert text == "\"Don't\" wait - 50% off..."

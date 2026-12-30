@@ -8,6 +8,7 @@ defmodule Volley.Segments do
   (`^ { } \\ [ ] ~ |` and the euro sign) take two slots each. One character
   outside the alphabet, such as an emoji or a curly quote, switches the whole
   message to UCS-2: 70 characters, or 67 per part, counted in UTF-16 units.
+  A character that takes two slots is never split between two parts.
   """
 
   @basic ~c"@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
@@ -32,25 +33,38 @@ defmodule Volley.Segments do
     offenders = chars |> Enum.reject(&gsm?/1) |> Enum.uniq()
 
     if offenders == [] do
-      units = Enum.reduce(chars, 0, fn c, n -> n + if(MapSet.member?(@extended_set, c), do: 2, else: 1) end)
-      build(:gsm7, units, 160, 153, [])
+      build(:gsm7, Enum.map(chars, &if(MapSet.member?(@extended_set, &1), do: 2, else: 1)), 160, 153, [])
     else
-      units = Enum.reduce(chars, 0, fn c, n -> n + if(c > 0xFFFF, do: 2, else: 1) end)
-      build(:ucs2, units, 70, 67, Enum.map(offenders, &<<&1::utf8>>))
+      build(:ucs2, Enum.map(chars, &if(&1 > 0xFFFF, do: 2, else: 1)), 70, 67, Enum.map(offenders, &<<&1::utf8>>))
     end
   end
 
   defp gsm?(c), do: MapSet.member?(@basic_set, c) or MapSet.member?(@extended_set, c)
 
-  defp build(encoding, 0, single, _multi, offenders),
-    do: %{encoding: encoding, units: 0, segments: 0, per_segment: single, remaining: single, offenders: offenders}
+  # `widths` is the slots each character takes, in order.
+  defp build(encoding, widths, single, multi, offenders) do
+    units = Enum.sum(widths)
 
-  defp build(encoding, units, single, _multi, offenders) when units <= single,
-    do: %{encoding: encoding, units: units, segments: 1, per_segment: single, remaining: single - units, offenders: offenders}
+    {segments, per_segment, used_in_last} =
+      cond do
+        units == 0 -> {0, single, 0}
+        units <= single -> {1, single, units}
+        true -> pack(widths, multi)
+      end
 
-  defp build(encoding, units, _single, multi, offenders) do
-    segments = div(units + multi - 1, multi)
-    %{encoding: encoding, units: units, segments: segments, per_segment: multi, remaining: segments * multi - units, offenders: offenders}
+    %{encoding: encoding, units: units, segments: segments, per_segment: per_segment, remaining: per_segment - used_in_last, offenders: offenders}
+  end
+
+  # A two-slot character (a GSM escape pair, or a UTF-16 surrogate pair) is
+  # never cut in half: when only one slot is left in a part it moves whole to
+  # the next one, so such a message can need a part more than its length suggests.
+  defp pack(widths, multi) do
+    {segments, used} =
+      Enum.reduce(widths, {1, 0}, fn w, {segments, used} ->
+        if used + w > multi, do: {segments + 1, w}, else: {segments, used + w}
+      end)
+
+    {segments, multi, used}
   end
 
   @doc """
