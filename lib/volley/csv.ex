@@ -5,19 +5,57 @@ defmodule Volley.Csv do
   byte-order mark, and comma, semicolon or tab as the separator. A lone
   carriage return also ends a line, as in the "CSV (Macintosh)" format some
   spreadsheets still offer.
+
+  Text may be UTF-8, UTF-16 (Excel's "Unicode Text") or Windows-1252, which
+  is what plain "CSV" from Excel on Windows is, accents and all.
   """
 
   @spec parse(binary) :: {:ok, [[String.t()]]} | {:error, String.t()}
   def parse(data) when is_binary(data) do
-    data = String.replace_prefix(data, "\uFEFF", "")
-
-    if String.valid?(data) do
-      sep = separator(data)
-      rows(data, sep, "", [], [], 1)
-    else
-      {:error, "the file is not UTF-8 text; save it as CSV UTF-8 and try again"}
+    with {:ok, text} <- to_utf8(data) do
+      rows(text, separator(text), "", [], [], 1)
     end
   end
+
+  # A workbook is a zip archive, whatever its name ends in.
+  defp to_utf8("PK\x03\x04" <> _), do: {:error, "it is an Excel workbook, not a CSV; open it, choose Save As, and pick “CSV UTF-8”"}
+  defp to_utf8(<<0xD0, 0xCF, 0x11, 0xE0, _::binary>>), do: {:error, "it is an old Excel workbook, not a CSV; open it, choose Save As, and pick “CSV UTF-8”"}
+  defp to_utf8(<<0xFF, 0xFE, rest::binary>>), do: utf16(rest, :little)
+  defp to_utf8(<<0xFE, 0xFF, rest::binary>>), do: utf16(rest, :big)
+
+  defp to_utf8(data) do
+    data = String.replace_prefix(data, "\uFEFF", "")
+
+    cond do
+      String.contains?(data, <<0>>) -> not_text()
+      String.valid?(data) -> {:ok, data}
+      true -> windows_1252(data)
+    end
+  end
+
+  defp utf16(data, endian) do
+    case :unicode.characters_to_binary(data, {:utf16, endian}) do
+      text when is_binary(text) -> if String.contains?(text, <<0>>), do: not_text(), else: {:ok, text}
+      _ -> not_text()
+    end
+  end
+
+  # Windows-1252 is Latin-1 except for these, and the five codes it leaves undefined.
+  @windows Enum.zip(
+             [0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8E, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9E, 0x9F],
+             ~c"€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ"
+           )
+           |> Map.new()
+
+  defp windows_1252(data) do
+    if data =~ ~r/[\x00-\x08\x0E-\x1F\x81\x8D\x8F\x90\x9D]/ do
+      not_text()
+    else
+      {:ok, for(<<byte <- data>>, into: "", do: <<Map.get(@windows, byte, byte)::utf8>>)}
+    end
+  end
+
+  defp not_text, do: {:error, "the file is not text; save it as CSV UTF-8 and try again"}
 
   @doc "Guesses the separator from the first line."
   def separator(data) do

@@ -174,7 +174,18 @@ defmodule Volley.PureTest do
 
     test "an unclosed quote and non-text files are refused with a reason" do
       assert {:error, "a quoted value opened on line 2 is never closed"} = Csv.parse("a,b\n\"oops,2\n")
-      assert {:error, "the file is not UTF-8" <> _} = Csv.parse(<<0xFF, 0xFE, 0x00, 0x41>>)
+      assert {:error, "the file is not text" <> _} = Csv.parse(<<0x89, "PNG\r\n", 0x1A, "\n", 0, 0>>)
+      assert {:error, "it is an Excel workbook" <> _} = Csv.parse("PK\x03\x04" <> <<0x14, 0, 6, 0>>)
+    end
+
+    test "files from Excel on Windows keep their accents: Windows-1252 and UTF-16" do
+      expected = {:ok, [["name", "phone"], ["José Müller – “Café”", "4155550123"]]}
+      assert Csv.parse("name,phone\r\n" <> <<"Jos", 0xE9, " M", 0xFC, "ller ", 0x96, " ", 0x93, "Caf", 0xE9, 0x94, ",4155550123\r\n">>) == expected
+
+      tabbed = "name\tphone\r\nJosé Müller – “Café”\t4155550123\r\n"
+      for endian <- [:little, :big] do
+        assert Csv.parse(:unicode.encoding_to_bom({:utf16, endian}) <> :unicode.characters_to_binary(tabbed, :utf8, {:utf16, endian})) == expected
+      end
     end
 
     test "guesses which column is which" do
