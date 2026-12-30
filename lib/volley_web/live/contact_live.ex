@@ -279,7 +279,7 @@ defmodule VolleyWeb.ContactLive do
           <div><dt>Lists</dt><dd>{if @selected.lists == [], do: "None", else: Enum.join(@selected.lists, ", ")}</dd></div>
           <div><dt>Tags</dt><dd><span :for={t <- @selected.contact.tags} class="tag">{t}</span>{if @selected.contact.tags == [], do: "–"}</dd></div>
         </dl>
-        <p :if={@selected.contact.status == "opted_out"} class="hint">Only they can undo this, by texting START to your number.</p>
+        <p :if={@selected.contact.status == "opted_out"} class="hint">Only they can undo this, by texting START to your number. Deleting them does not: the number stays blocked.</p>
         <:footer>
           <button class="btn danger" phx-click="delete-contact">Delete</button>
           <span class="grow"></span>
@@ -350,6 +350,7 @@ defmodule VolleyWeb.ContactLive do
             <div class={@import.plan.duplicate > 0 && "warn"}><strong>{num(@import.plan.duplicate)}</strong><span>repeated in the file</span></div>
             <div class={@import.plan.invalid > 0 && "bad"}><strong>{num(@import.plan.invalid)}</strong><span>cannot be texted</span></div>
           </div>
+          <p class="hint" :if={@import.plan.suppressed > 0}>{counted(@import.plan.suppressed, "new contact", "new contacts")} opted out before being deleted. {if @import.plan.suppressed == 1, do: "They are", else: "They are all"} imported as opted out and will not be texted.</p>
           <p class="hint" :if={@import.plan.existing > 0}>People who are already contacts keep their details; only blanks are filled in.{if @import.plan.opted_out > 0, do: " #{num(@import.plan.opted_out)} of them opted out and stay opted out."}</p>
           <div :if={@import.plan.invalid + @import.plan.duplicate > 0} class="problem-rows">
             <h3>Rows that will be left out</h3>

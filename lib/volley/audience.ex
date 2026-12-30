@@ -1,7 +1,7 @@
 defmodule Volley.Audience do
   @moduledoc "Contacts, lists and CSV import."
   import Ecto.Query
-  alias Volley.{Repo, Contact, Settings, Phone, Csv}
+  alias Volley.{Repo, Contact, Suppression, Settings, Phone, Csv}
   alias Volley.List, as: ContactList
 
   # ---- lists ----
@@ -133,12 +133,49 @@ defmodule Volley.Audience do
 
     with {:ok, contact} <- %Contact{} |> Contact.changeset(attrs, country) |> Repo.insert() do
       if list_id, do: add_to_list(list_id, [contact.id])
-      {:ok, contact}
+      restore_opt_outs([contact.phone])
+      {:ok, get_contact(contact.id)}
     end
   end
 
+  @doc """
+  Deletes a contact. If they had opted out, their number is kept on the
+  do-not-text list, so adding or importing it again cannot resubscribe them.
+  """
   def delete_contact(id) do
-    Repo.delete_all(from c in Contact, where: c.id == ^id)
+    Repo.transaction(fn ->
+      case Repo.get(Contact, id) do
+        %Contact{status: "opted_out"} = c ->
+          Repo.insert_all(Suppression, [%{phone: c.phone, opted_out_at: c.opted_out_at || DateTime.utc_now(:second), source: c.opt_out_source}], on_conflict: :nothing)
+
+        _ ->
+          :ok
+      end
+
+      Repo.delete_all(from c in Contact, where: c.id == ^id)
+    end)
+
+    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    :ok
+  end
+
+  @doc "How many deleted numbers are still on the do-not-text list."
+  def suppressed_count, do: Repo.aggregate(Suppression, :count)
+
+  @doc """
+  Marks contacts just created with any of `phones` as opted out again if the
+  number opted out before its contact was deleted. The opt-out then lives on
+  the contact, with its original date and source, and only START undoes it.
+  """
+  def restore_opt_outs(phones) do
+    phones
+    |> Enum.chunk_every(500)
+    |> Enum.flat_map(&Repo.all(from s in Suppression, where: s.phone in ^&1))
+    |> Enum.each(fn s ->
+      {n, _} = Repo.update_all(from(c in Contact, where: c.phone == ^s.phone), set: [status: "opted_out", opted_out_at: s.opted_out_at, opt_out_source: s.source])
+      if n > 0, do: Repo.delete_all(from x in Suppression, where: x.phone == ^s.phone)
+    end)
+
     :ok
   end
 
@@ -166,6 +203,8 @@ defmodule Volley.Audience do
   Returns counts and the rows themselves: `new`, `existing` (already a
   contact; added to the list and blanks filled in, never overwritten),
   `duplicate` (the same number earlier in this file) and `invalid`.
+  `suppressed` counts the new ones who opted out before their contact was
+  deleted: they are imported, and stay opted out.
   """
   def plan_import(rows, mapping, country \\ nil) do
     country = country || Settings.get("default_country")
@@ -193,9 +232,12 @@ defmodule Volley.Audience do
     phones = for %{kind: :new, phone: p} <- entries, do: p
     known = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: {c.phone, c.status})) |> Map.new()
 
+    suppressed = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from s in Suppression, where: s.phone in ^&1, select: s.phone)) |> MapSet.new()
+
     entries =
       Enum.map(entries, fn
         %{kind: :new, phone: p} = e when is_map_key(known, p) -> %{e | kind: :existing} |> Map.put(:opted_out, known[p] == "opted_out")
+        %{kind: :new, phone: p} = e -> Map.put(e, :suppressed, MapSet.member?(suppressed, p))
         e -> e
       end)
 
@@ -207,7 +249,8 @@ defmodule Volley.Audience do
       existing: Map.get(counts, :existing, 0),
       duplicate: Map.get(counts, :duplicate, 0),
       invalid: Map.get(counts, :invalid, 0),
-      opted_out: Enum.count(entries, &Map.get(&1, :opted_out, false))
+      opted_out: Enum.count(entries, &Map.get(&1, :opted_out, false)),
+      suppressed: Enum.count(entries, &Map.get(&1, :suppressed, false))
     }
   end
 
@@ -233,6 +276,7 @@ defmodule Volley.Audience do
     Repo.transaction(fn ->
       new = for %{kind: :new} = e <- plan.entries, do: Map.merge(e.attrs, %{phone: e.phone, status: "subscribed", fields: %{}, unread: 0, inserted_at: now, updated_at: now})
       new |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Contact, &1, on_conflict: :nothing, conflict_target: :phone))
+      restore_opt_outs(for %{kind: :new, suppressed: true} = e <- plan.entries, do: e.phone)
 
       for %{kind: :existing} = e <- plan.entries do
         a = e.attrs

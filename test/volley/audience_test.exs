@@ -50,6 +50,32 @@ defmodule Volley.AudienceTest do
     assert Audience.count_contacts() == 3
   end
 
+  test "an opt-out outlives the contact: deleted, then added or imported again, they are still opted out" do
+    {:ok, a} = Audience.create_contact(%{phone: "4155550101", first_name: "Amara"})
+    {:ok, b} = Audience.create_contact(%{phone: "4155550150"})
+    {:ok, c} = Audience.create_contact(%{phone: "4155550151"})
+    Audience.opt_out(a, "campaign:7")
+    Audience.opt_out(b, "manual")
+    for x <- [a, b, c], do: Audience.delete_contact(x.id)
+    assert Audience.status_counts().all == 0
+    assert Audience.suppressed_count() == 2
+
+    # Added by hand: opted out again, with where the opt-out came from.
+    assert {:ok, %{status: "opted_out", opt_out_source: "manual", opted_out_at: %DateTime{}}} = Audience.create_contact(%{phone: "(415) 555-0150"})
+
+    # Imported: the plan says so before anything is written, and nobody who never opted out is touched.
+    {:ok, headers, rows} = Audience.read_csv(@csv)
+    plan = Audience.plan_import(rows, Volley.Csv.guess_mapping(headers), "US")
+    assert %{new: 3, suppressed: 1} = plan
+    Audience.run_import(plan)
+    assert %{status: "opted_out", opt_out_source: "campaign:7", first_name: "Amara"} = Audience.get_contact_by_phone("+14155550101")
+    assert %{subscribed: 2, opted_out: 2} = Audience.status_counts()
+    assert Audience.suppressed_count() == 0
+
+    # Deleting someone who never opted out leaves nothing behind.
+    assert Audience.get_contact_by_phone("+14155550151") == nil
+  end
+
   test "files with nothing to import are refused with a reason" do
     assert {:error, "the file is empty"} = Audience.read_csv("")
     assert {:error, "the file has a header row but no contacts under it"} = Audience.read_csv("name,phone\n")

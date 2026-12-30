@@ -100,6 +100,22 @@ defmodule Volley.MessagingTest do
     assert {:error, "sender" <> _} = Messaging.receive_inbound("not-a-number", "hi")
   end
 
+  test "someone who opted out and was deleted is still opted out when they write again, until they text START" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    Audience.opt_out(c, "manual")
+    Audience.delete_contact(c.id)
+
+    {:ok, _} = Messaging.receive_inbound("+14155550150", "hello again")
+    contact = Audience.get_contact_by_phone("+14155550150")
+    assert contact.status == "opted_out"
+    assert {:error, "This person has opted out" <> _} = Messaging.send_reply(contact, "welcome back")
+
+    {:ok, _} = Messaging.receive_inbound("+14155550150", "START")
+    assert_receive {:sms, %{body: "You are subscribed again" <> _}, _}
+    assert Audience.get_contact(contact.id).status == "subscribed"
+    assert Audience.suppressed_count() == 0
+  end
+
   test "a reply from the inbox is sent, priced and shown in the thread" do
     Settings.put("price_micros", "10000")
     {:ok, c} = Audience.create_contact(%{phone: "4155550150"})

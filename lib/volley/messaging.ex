@@ -126,6 +126,8 @@ defmodule Volley.Messaging do
     case Audience.get_contact_by_phone(phone) do
       nil ->
         Repo.insert!(%Contact{phone: phone}, on_conflict: :nothing, conflict_target: :phone)
+        # Someone who opted out and was then deleted is still opted out when they write again.
+        Audience.restore_opt_outs([phone])
         Audience.get_contact_by_phone(phone)
 
       contact ->
