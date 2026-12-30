@@ -293,4 +293,41 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#ask-delete button", "Delete contact") |> render_click()
     assert Audience.get_contact(c.id) == nil
   end
+
+  test "a scheduled campaign is edited and unscheduled, one that has started is not, and any can be duplicated", %{conn: conn} do
+    {list, _} = list_with(4)
+    at = DateTime.utc_now(:second) |> DateTime.add(3, :day) |> Map.merge(%{second: 0})
+    {:ok, c} = Campaigns.create(%{name: "Sale", body: "Sale on. STOP to opt out", list_id: list.id, scheduled_at: at, rate_per_second: 7, ab_test: true, body_b: "Sale is on!"})
+
+    {:ok, view, html} = live(conn, "/campaigns/#{c.id}/edit")
+    assert html =~ "Edit campaign"
+    for kept <- [~s(value="Sale"), "Sale on. STOP to opt out", "Sale is on!", "Pace: 7 a second"], do: assert(html =~ kept)
+
+    # Saved as it stands, it keeps its time.
+    html = view |> element("#composer") |> render_submit(%{"go" => "send"})
+    assert html =~ "Schedule this"
+    render_click(view, "confirm")
+    assert %{status: "scheduled", scheduled_at: ^at, body_b: "Sale is on!"} = Campaigns.get(c.id)
+
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}/edit")
+    render_change(view, "change", %{"c" => %{"name" => "Big sale", "ab" => "false"}})
+    view |> element("#composer") |> render_submit(%{"go" => "draft"})
+    assert %{name: "Big sale", status: "draft", scheduled_at: nil, ab_test: false, body_b: nil} = Campaigns.get(c.id)
+    assert length(Campaigns.list()) == 1
+
+    # Opened for editing in one window, started from another.
+    {:ok, stale, _} = live(conn, "/campaigns/#{c.id}/edit")
+    {:ok, _} = Campaigns.launch(Campaigns.get(c.id))
+    render_change(stale, "change", %{"c" => %{"name" => "Too late"}})
+    stale |> element("#composer") |> render_submit(%{"go" => "draft"})
+    assert_redirect(stale, "/campaigns/#{c.id}")
+    assert Campaigns.get(c.id).name == "Big sale"
+    assert {:error, {:live_redirect, %{to: to}}} = live(conn, "/campaigns/#{c.id}/edit")
+    assert to == "/campaigns/#{c.id}"
+
+    {:ok, view, html} = live(conn, "/campaigns/new?from=#{c.id}")
+    assert html =~ ~s|value="Big sale (copy)"|
+    view |> element("#composer") |> render_submit(%{"go" => "draft"})
+    assert [%{campaign: %{name: "Big sale (copy)", status: "draft"}}, %{campaign: %{name: "Big sale"}}] = Campaigns.list()
+  end
 end

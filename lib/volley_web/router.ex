@@ -23,6 +23,7 @@ defmodule VolleyWeb.Router do
       live "/campaigns", CampaignLive.Index
       live "/campaigns/new", CampaignLive.New
       live "/campaigns/:id", CampaignLive.Show
+      live "/campaigns/:id/edit", CampaignLive.New
       live "/contacts", ContactLive
       live "/inbox", InboxLive
       live "/inbox/:id", InboxLive

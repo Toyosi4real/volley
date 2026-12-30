@@ -48,6 +48,8 @@ defmodule VolleyWeb.CoreComponents do
   defp paths("bolt"), do: ~s(<path d="M13 3 5 13.500h6l-1 7.500 8-10.500h-6l1-7.500z"/>)
   defp paths("reply"), do: ~s(<path d="M10 8 5 12.500l5 4.500"/><path d="M5 12.500h8.500a5.500 5.500 0 0 1 5.500 5.500v.5"/>)
   defp paths("ban"), do: ~s(<circle cx="12" cy="12" r="8.500"/><path d="m6 6 12 12"/>)
+  defp paths("edit"), do: ~s(<path d="M4 20h4L19 9a2 2 0 0 0 0-2.800l-1.200-1.200a2 2 0 0 0-2.800 0L4 16v4z"/><path d="m13.500 6.500 4 4"/>)
+  defp paths("copy"), do: ~s(<rect x="8.500" y="8.500" width="12" height="12" rx="2"/><path d="M15.500 8.500V5.500a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>)
   defp paths(_), do: ""
 
   attr :status, :string, required: true

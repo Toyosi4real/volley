@@ -210,6 +210,8 @@ defmodule VolleyWeb.CampaignLive.Show do
         <div class="actions">
           <button :if={@c.status == "running"} class="btn" phx-click="pause"><.icon name="pause" />Pause</button>
           <button :if={@c.status == "paused"} class="btn primary" phx-click="resume"><.icon name="play" />Resume</button>
+          <.link :if={@c.status in ["draft", "scheduled"]} navigate={~p"/campaigns/#{@c.id}/edit"} class="btn"><.icon name="edit" />Edit</.link>
+          <.link navigate={~p"/campaigns/new?from=#{@c.id}"} class="btn"><.icon name="copy" />Duplicate</.link>
           <button :if={@c.status in ["draft", "scheduled"]} class="btn primary" phx-click="ask" phx-value-what="launch"><.icon name="campaigns" />Send now</button>
           <button :if={@c.status in ["running", "paused", "scheduled"]} class="btn danger" phx-click="ask" phx-value-what="cancel">Cancel campaign</button>
           <button :if={@c.status in ["draft", "completed", "cancelled"]} class="btn" phx-click="ask" phx-value-what="delete"><.icon name="trash" />Delete</button>

@@ -10,12 +10,47 @@ defmodule VolleyWeb.CampaignLive.New do
     settings = Settings.all()
     list_id = with id when is_binary(id) <- params["list"], true <- Enum.any?(lists, &(to_string(&1.id) == id)), do: id, else: (_ -> "")
 
+    # `/campaigns/12/edit` changes a campaign; `/campaigns/new?from=12` starts a new one from its words.
+    source = with id when is_binary(id) <- params["id"] || params["from"], {n, ""} <- Integer.parse(id), do: Campaigns.get(n), else: (_ -> nil)
+    editing = if params["id"], do: source
+
     f = %{"name" => "", "list_id" => list_id, "body" => "", "when" => "now", "at" => default_at(settings["default_timezone"]), "rate_per_second" => "10", "quiet_hours" => "true", "ab" => "false", "body_b" => "", "ab_sample_percent" => "20", "ab_wait_minutes" => "60", "ab_fallback" => "a"}
 
-    {:ok,
-     socket
-     |> assign(page_title: "New campaign", lists: lists, settings: settings, f: f, errors: %{}, confirm: false, tried: false)
-     |> estimate()}
+    f = if source, do: Map.merge(f, from_campaign(source, editing, lists, settings["default_timezone"])), else: f
+
+    cond do
+      params["id"] && source == nil ->
+        {:ok, socket |> put_flash(:error, "That campaign no longer exists.") |> push_navigate(to: ~p"/campaigns")}
+
+      editing && editing.status not in ["draft", "scheduled"] ->
+        {:ok, socket |> put_flash(:error, "This campaign has already started, so it cannot be changed. You can duplicate it.") |> push_navigate(to: ~p"/campaigns/#{editing.id}")}
+
+      true ->
+        {:ok,
+         socket
+         |> assign(page_title: if(editing, do: "Edit #{editing.name}", else: "New campaign"), editing: editing, lists: lists, settings: settings, f: f, errors: %{}, confirm: false, tried: false)
+         |> estimate()}
+    end
+  end
+
+  # The composer filled in from a campaign. A copy is named as one, and is never scheduled by itself.
+  defp from_campaign(c, editing, lists, zone) do
+    f = %{
+      "name" => if(editing, do: c.name, else: String.slice(c.name, 0, 113) <> " (copy)"),
+      "list_id" => if(Enum.any?(lists, &(&1.id == c.list_id)), do: to_string(c.list_id), else: ""),
+      "body" => c.body,
+      "rate_per_second" => to_string(c.rate_per_second),
+      "quiet_hours" => to_string(c.quiet_hours),
+      "ab" => to_string(c.ab_test),
+      "body_b" => c.body_b || "",
+      "ab_sample_percent" => to_string(c.ab_sample_percent),
+      "ab_wait_minutes" => to_string(c.ab_wait_minutes),
+      "ab_fallback" => c.ab_fallback
+    }
+
+    if editing && c.scheduled_at,
+      do: Map.merge(f, %{"when" => "later", "at" => c.scheduled_at |> VolleyWeb.Format.local(zone) |> Calendar.strftime("%Y-%m-%dT%H:%M")}),
+      else: f
   end
 
   defp default_at(zone) do
@@ -104,16 +139,22 @@ defmodule VolleyWeb.CampaignLive.New do
   defp create(socket, mode) do
     f = socket.assigns.f
 
-    case Campaigns.create(attrs(f, socket, mode)) do
+    editing = socket.assigns.editing
+
+    case if(editing, do: Campaigns.update(editing, attrs(f, socket, mode)), else: Campaigns.create(attrs(f, socket, mode))) do
       {:ok, campaign} when mode == :launch ->
         case Campaigns.launch(campaign) do
           {:ok, c} -> {:noreply, socket |> put_flash(:info, if(c.ab_test, do: "The test has started.", else: "Sending has started.")) |> push_navigate(to: ~p"/campaigns/#{c.id}")}
-          {:error, why} -> {:noreply, socket |> assign(confirm: false) |> put_flash(:error, why)}
+          # It is saved by now: another try must change that one, not add a second.
+          {:error, why} -> {:noreply, socket |> assign(confirm: false, editing: campaign) |> put_flash(:error, why)}
         end
 
       {:ok, campaign} ->
         note = if mode == :schedule, do: "Scheduled. It will start on its own.", else: "Saved as a draft."
         {:noreply, socket |> put_flash(:info, note) |> push_navigate(to: ~p"/campaigns/#{campaign.id}")}
+
+      {:error, why} when is_binary(why) ->
+        {:noreply, socket |> put_flash(:error, why) |> push_navigate(to: ~p"/campaigns/#{editing.id}")}
 
       {:error, cs} ->
         errs = Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
@@ -179,8 +220,9 @@ defmodule VolleyWeb.CampaignLive.New do
     <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace}>
       <header class="page-head">
         <div>
-          <.link navigate={~p"/campaigns"} class="crumb"><.icon name="back" />Campaigns</.link>
-          <h1>New campaign</h1>
+          <.link :if={!@editing} navigate={~p"/campaigns"} class="crumb"><.icon name="back" />Campaigns</.link>
+          <.link :if={@editing} navigate={~p"/campaigns/#{@editing.id}"} class="crumb"><.icon name="back" />Back without saving</.link>
+          <h1>{if @editing, do: "Edit campaign", else: "New campaign"}</h1>
         </div>
       </header>
 
@@ -295,7 +337,7 @@ defmodule VolleyWeb.CampaignLive.New do
           </section>
 
           <div class="composer-actions">
-            <button type="submit" name="go" value="draft" class="btn">Save as draft</button>
+            <button type="submit" name="go" value="draft" class="btn">{if @editing && @editing.status == "scheduled", do: "Unschedule and save as draft", else: "Save as draft"}</button>
             <button type="submit" name="go" value="send" class="btn primary">{if @f["when"] == "later", do: "Review and schedule", else: "Review and send"}<.icon name="arrow" /></button>
           </div>
         </div>

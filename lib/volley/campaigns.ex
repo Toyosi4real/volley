@@ -16,17 +16,42 @@ defmodule Volley.Campaigns do
 
   @doc "Saves a campaign as a draft, or as scheduled when `scheduled_at` is in the future."
   def create(attrs) do
-    changeset = Campaign.changeset(%Campaign{}, attrs)
-
-    changeset =
-      case Ecto.Changeset.get_field(changeset, :scheduled_at) do
-        nil -> changeset
-        at -> if DateTime.compare(at, DateTime.utc_now()) == :gt, do: Ecto.Changeset.put_change(changeset, :status, "scheduled"), else: Ecto.Changeset.add_error(changeset, :scheduled_at, "is in the past")
-      end
-
-    with {:ok, c} <- Repo.insert(changeset) do
+    with {:ok, c} <- %Campaign{} |> Campaign.changeset(attrs) |> plan_start() |> Repo.insert() do
       announce(c.id)
       {:ok, c}
+    end
+  end
+
+  @doc """
+  Rewrites a campaign that has not started. Without `scheduled_at` it becomes
+  a draft again. One that has started in the meantime is left alone.
+  """
+  def update(%Campaign{} = campaign, attrs) do
+    attrs = Map.merge(%{scheduled_at: nil, ab_test: false}, attrs)
+
+    result =
+      Repo.transaction(fn ->
+        # Held as a draft while it is rewritten, so the schedule cannot start a half-changed one.
+        with {:ok, held} <- move(campaign, ["draft", "scheduled"], status: "draft"),
+             {:ok, c} <- held |> Campaign.changeset(attrs) |> plan_start() |> Repo.update() do
+          c
+        else
+          :stale -> Repo.rollback("This campaign has already started, so it cannot be changed.")
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end)
+
+    with {:ok, c} <- result do
+      announce(c.id)
+      {:ok, c}
+    end
+  end
+
+  # Draft or scheduled, by whether it has a start time ahead of it.
+  defp plan_start(changeset) do
+    case Ecto.Changeset.get_field(changeset, :scheduled_at) do
+      nil -> Ecto.Changeset.put_change(changeset, :status, "draft")
+      at -> if DateTime.compare(at, DateTime.utc_now()) == :gt, do: Ecto.Changeset.put_change(changeset, :status, "scheduled"), else: Ecto.Changeset.add_error(changeset, :scheduled_at, "is in the past")
     end
   end
 
