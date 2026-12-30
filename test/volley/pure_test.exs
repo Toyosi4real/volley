@@ -239,6 +239,12 @@ defmodule Volley.PureTest do
       assert Keywords.classify("") == :none
     end
 
+    test "the French keywords count, with or without their accents" do
+      for text <- ["ARRET", "Arrêt", "arre\u0302t svp", "ARRÊT."], do: assert({text, Keywords.classify(text)} == {text, :stop})
+      assert Keywords.classify("Aide") == :help
+      assert Keywords.classify("un arrêt de bus") == :none
+    end
+
     test "an opt-out is understood when it is repeated, polite, or a phrase that can mean nothing else" do
       for body <- ["STOP STOP STOP", "Stop!! stop!!", "please stop", "Stop, please.", "STOP. Thank you", "pls unsubscribe now", "Stop texting me", "stop texting me please", "Remove me from your list", "DON’T TEXT ME", "Do not text me.", "unsubscribe me"] do
         assert Keywords.classify(body) == :stop, body

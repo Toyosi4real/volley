@@ -11,12 +11,13 @@ defmodule Volley.Keywords do
   Opting back in is never guessed at.
   """
 
-  @stop ~w(stop stopall unsubscribe cancel end quit optout revoke)
+  # ARRET and AIDE are the French ones, which Canadian carriers require beside the English.
+  @stop ~w(stop stopall unsubscribe cancel end quit optout revoke arret)
   @start ~w(start unstop subscribe yes optin)
-  @help ~w(help info)
+  @help ~w(help info aide)
 
   # Words that may stand beside a stop keyword without changing what it means.
-  @courtesy ~w(please pls plz thanks thank you thx now)
+  @courtesy ~w(please pls plz thanks thank you thx now svp merci)
 
   @stop_phrases [
     "stop texting",
@@ -37,7 +38,8 @@ defmodule Volley.Keywords do
 
   @spec classify(String.t()) :: :stop | :start | :help | :none
   def classify(body) when is_binary(body) do
-    lower = String.downcase(body)
+    # Accents are taken off, so "Arrêt" is read as "arret".
+    lower = body |> String.downcase() |> String.normalize(:nfd) |> String.replace(~r/\p{Mn}/u, "")
     word = String.replace(lower, ~r/[^a-z]/, "")
     words = lower |> String.replace(~r/['\x{2019}]/u, "") |> String.split(~r/[^a-z]+/, trim: true)
 
