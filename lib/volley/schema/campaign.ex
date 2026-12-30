@@ -11,6 +11,7 @@ defmodule Volley.Campaign do
     field :scheduled_at, :utc_datetime
     field :started_at, :utc_datetime
     field :finished_at, :utc_datetime
+    field :stop_reason, :string
     field :rate_per_second, :integer, default: 10
     field :quiet_hours, :boolean, default: true
     field :ab_test, :boolean, default: false

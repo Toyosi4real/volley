@@ -183,9 +183,13 @@ defmodule Volley.Campaigns do
     end
   end
 
-  @doc "Stops for good. Messages not yet handed to the carrier are never sent; ones already sent cannot be recalled."
-  def cancel(%Campaign{} = c) do
-    with {:ok, c} <- move(c, ["running", "paused", "scheduled", "draft"], status: "cancelled", finished_at: now(), scheduled_at: nil) do
+  @doc """
+  Stops for good. Messages not yet handed to the carrier are never sent; ones
+  already sent cannot be recalled. `reason` is given when Volley itself stops
+  the campaign, so its page can say why.
+  """
+  def cancel(%Campaign{} = c, reason \\ nil) do
+    with {:ok, c} <- move(c, ["running", "paused", "scheduled", "draft"], status: "cancelled", finished_at: now(), scheduled_at: nil, stop_reason: reason) do
       Runner.stop(c.id)
       Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), set: [status: "cancelled", updated_at: now()])
       announce(c.id)

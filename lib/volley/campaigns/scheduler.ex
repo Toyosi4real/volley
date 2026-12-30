@@ -3,7 +3,7 @@ defmodule Volley.Campaigns.Scheduler do
   use GenServer
   import Ecto.Query
   require Logger
-  alias Volley.{Repo, Campaign, Message, Campaigns}
+  alias Volley.{Repo, Campaign, Message, Campaigns, Settings}
   alias Volley.Campaigns.Runner
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -31,7 +31,7 @@ defmodule Volley.Campaigns.Scheduler do
         {:ok, _} -> :ok
         {:error, why} ->
           Logger.warning("scheduled campaign #{c.id} could not start: #{why}")
-          Campaigns.cancel(c)
+          Campaigns.cancel(c, "It was due to start #{VolleyWeb.Format.at(c.scheduled_at, Settings.get("default_timezone"))}, but could not. #{why}")
       end
     end
 

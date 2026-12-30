@@ -354,4 +354,22 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/campaigns/#{c.id}")
     refute has_element?(view, "#ahead")
   end
+
+  test "a scheduled campaign that could not start says why", %{conn: conn} do
+    {list, contacts} = list_with(2)
+    at = DateTime.add(DateTime.utc_now(:second), 60)
+    {:ok, c} = Campaigns.create(%{name: "Later", body: "Hi", list_id: list.id, scheduled_at: at})
+    for x <- contacts, do: Audience.opt_out(x, "manual")
+    ExUnit.CaptureLog.capture_log(fn -> Volley.Campaigns.Scheduler.run_due(DateTime.add(at, 1)) end)
+
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}")
+    assert has_element?(view, "#stop-reason", "Nobody on this list can be texted")
+    assert has_element?(view, "a", "Duplicate")
+
+    # Cancelled by a person, there is nothing to explain.
+    {:ok, mine} = Campaigns.create(%{name: "Mine", body: "Hi", list_id: list.id})
+    {:ok, _} = Campaigns.cancel(mine)
+    {:ok, view, _} = live(conn, "/campaigns/#{mine.id}")
+    refute has_element?(view, "#stop-reason")
+  end
 end
