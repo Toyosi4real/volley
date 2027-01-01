@@ -14,6 +14,7 @@ defmodule VolleyWeb.Layouts do
     assigns = assign(assigns, simulated: Volley.Carrier.simulated?(), carrier: Volley.Carrier.label())
 
     ~H"""
+    <a class="skip" href="#main">Skip to content</a>
     <div class="shell">
       <aside class="side">
         <a href={~p"/"} class="brand" aria-label="Volley, overview">
@@ -43,7 +44,7 @@ defmodule VolleyWeb.Layouts do
           </button>
         </div>
       </aside>
-      <main class="main">{render_slot(@inner_block)}</main>
+      <main class="main" id="main" tabindex="-1">{render_slot(@inner_block)}</main>
     </div>
     <.flash_group flash={@flash} />
     """

@@ -595,4 +595,12 @@ defmodule VolleyWeb.PagesTest do
     view |> element(".convo-list a", "Person2") |> render_click()
     refute has_element?(view, ".convo-list a", "Draft:")
   end
+
+  test "every page starts with a way past the navigation", %{conn: conn} do
+    for path <- ~w(/ /campaigns /campaigns/new /contacts /inbox /settings) do
+      {:ok, view, _} = live(conn, path)
+      assert has_element?(view, ~s(a.skip[href="#main"]))
+      assert has_element?(view, "main#main")
+    end
+  end
 end

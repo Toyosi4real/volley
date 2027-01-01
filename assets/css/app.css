@@ -44,6 +44,11 @@ button { cursor: pointer; }
 .strong { font-weight: 600; }
 code { font: 600 11px ui-monospace, "SF Mono", Menlo, monospace; background: var(--queued-bg); padding: 2px 6px; border-radius: 5px; margin-left: 4px; letter-spacing: .02em; }
 
+/* Seen only once the keyboard reaches it: a way past the navigation. */
+.skip { position: fixed; top: 10px; left: 10px; z-index: 80; padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--surface); font-weight: 580; transform: translateY(-80px); }
+.skip:focus { transform: none; }
+main:focus { outline: none; }
+
 /* ---- frame ---- */
 .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
 .side { background: var(--side); color: var(--side-ink); display: flex; flex-direction: column; padding: 18px 12px 14px; position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--side-line); }
