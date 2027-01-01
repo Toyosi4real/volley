@@ -11,11 +11,17 @@ defmodule VolleyWeb.Format do
   def money(micros) when is_integer(micros) do
     cond do
       micros == 0 -> "$0.00"
-      micros < 10_000 -> "$" <> :erlang.float_to_binary(micros / 1_000_000, decimals: 4)
+      micros < 10_000 -> "$" <> decimal(micros / 1_000_000, 4, 6)
       true ->
         cents = round(micros / 10_000)
         "$" <> num(div(cents, 100)) <> "." <> String.pad_leading(to_string(rem(cents, 100)), 2, "0")
     end
+  end
+
+  @doc "A number with at least `least` decimals, and more, up to `most`, only if it has them: 0.795 is `0.795`, 0.8 is `0.80`."
+  def decimal(n, least, most) do
+    [whole, digits] = n |> :erlang.float_to_binary(decimals: most) |> String.split(".")
+    whole <> "." <> (digits |> String.trim_trailing("0") |> String.pad_trailing(least, "0"))
   end
 
   def pct(_, 0), do: "–"

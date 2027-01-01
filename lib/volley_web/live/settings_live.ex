@@ -10,7 +10,7 @@ defmodule VolleyWeb.SettingsLive do
     s
     |> Map.put("quiet_start_t", hhmm(s["quiet_start"]))
     |> Map.put("quiet_end_t", hhmm(s["quiet_end"]))
-    |> Map.put("price", :erlang.float_to_binary(String.to_integer(s["price_micros"]) / 10_000, decimals: 2))
+    |> Map.put("price", VolleyWeb.Format.decimal(String.to_integer(s["price_micros"]) / 10_000, 2, 4))
   end
 
   defp hhmm(min) do

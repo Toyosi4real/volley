@@ -545,4 +545,15 @@ defmodule VolleyWeb.PagesTest do
     refute html =~ "Schedule this campaign?"
     assert Campaigns.list() == []
   end
+
+  test "a price finer than a hundredth of a cent is shown as it is, not rounded by the next save", %{conn: conn} do
+    Settings.put("price_micros", "7950")
+    {:ok, view, _} = live(conn, "/settings")
+    assert has_element?(view, ~s(input[name="s[price]"][value="0.795"]))
+    view |> element("#settings") |> render_submit()
+    assert Settings.price_micros() == 7950
+    Settings.put("price_micros", "8000")
+    {:ok, view, _} = live(conn, "/settings")
+    assert has_element?(view, ~s(input[name="s[price]"][value="0.80"]))
+  end
 end

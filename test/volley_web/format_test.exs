@@ -17,6 +17,7 @@ defmodule VolleyWeb.FormatTest do
   test "money: fractions of a cent keep four places, everything else is dollars and cents" do
     assert Format.money(0) == "$0.00"
     assert Format.money(8300) == "$0.0083"
+    assert Format.money(7950) == "$0.00795"
     assert Format.money(10_000) == "$0.01"
     assert Format.money(12_450_000) == "$12.45"
     assert Format.money(1_234_567_800) == "$1,234.57"
