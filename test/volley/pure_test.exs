@@ -232,11 +232,17 @@ defmodule Volley.PureTest do
             {" America/New York ", "America/New_York"},
             {"Europe/Paris", "Europe/Paris"},
             {"US/Pacific", "America/Los_Angeles"},
-            {"utc", "UTC"}
+            {"utc", "UTC"},
+            {"London", "Europe/London"},
+            {"los angeles", "America/Los_Angeles"},
+            {"BST", "Europe/London"},
+            {"CEST", "Europe/Paris"},
+            {"W. Europe Standard Time", "Europe/Berlin"},
+            {"AEDT", "Australia/Sydney"}
           ],
           do: assert({text, QuietHours.parse_zone(text)} == {text, {:ok, zone}})
 
-      for text <- ["Mars/Olympus", "", "tomorrow", nil], do: assert(QuietHours.parse_zone(text) == :error)
+      for text <- ["Mars/Olympus", "", "tomorrow", "IST", "Springfield", nil], do: assert(QuietHours.parse_zone(text) == :error)
     end
   end
 
