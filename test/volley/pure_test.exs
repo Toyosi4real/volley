@@ -326,11 +326,11 @@ defmodule Volley.PureTest do
     end
 
     test "an opt-out is understood when it is repeated, polite, or a phrase that can mean nothing else" do
-      for body <- ["STOP STOP STOP", "Stop!! stop!!", "please stop", "Stop, please.", "STOP. Thank you", "pls unsubscribe now", "Stop texting me", "stop texting me please", "Remove me from your list", "DON’T TEXT ME", "Do not text me.", "unsubscribe me"] do
+      for body <- ["STOP STOP STOP", "Stop!! stop!!", "please stop", "Stop, please.", "STOP. Thank you", "pls unsubscribe now", "Stop texting me", "stop texting me please", "Remove me from your list", "DON’T TEXT ME", "Do not text me.", "unsubscribe me", "opt out please", "Please opt me out, thanks", "stop contacting me", "No more texts please", "Do not contact this number again", "stop texting this number", "please remove my number", "Leave me alone!", "don't text me anymore"] do
         assert Keywords.classify(body) == :stop, body
       end
 
-      for body <- ["please", "thank you", "can't stop thinking about those boots", "stop by tomorrow?", "don't stop", "please call me", "Yes please"] do
+      for body <- ["please", "thank you", "can't stop thinking about those boots", "stop by tomorrow?", "don't stop", "please call me", "Yes please", "no more, thanks", "can I opt out of the boots and keep the jacket?", "stop sending the blue ones, send red", "text me again"] do
         refute Keywords.classify(body) == :stop, body
       end
 

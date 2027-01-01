@@ -16,24 +16,46 @@ defmodule Volley.Keywords do
   @start ~w(start unstop subscribe yes optin)
   @help ~w(help info aide)
 
+  # Who is asking changes nothing either: "stop texting me", "do not contact this number again".
+  @object ["this number again", "my number again", "me again", "me anymore", "me any more", "this number", "my number", "me"]
+
   # Words that may stand beside a stop keyword without changing what it means.
   @courtesy ~w(please pls plz thanks thank you thx now svp merci)
 
   @stop_phrases [
+    "opt out",
+    "opt me out",
+    "stop all",
     "stop texting",
-    "stop texting me",
-    "stop messaging me",
+    "stop messaging",
+    "stop contacting",
+    "stop sending",
+    "stop sending texts",
+    "stop sending messages",
     "stop sending me texts",
     "stop sending me messages",
+    "stop these texts",
+    "stop these messages",
+    "stop the texts",
+    "stop the messages",
+    "no more texts",
+    "no more messages",
     "unsubscribe me",
     "remove me",
+    "remove my number",
+    "delete my number",
+    "take me off",
+    "take me off the list",
+    "remove me from the list",
     "remove me from this list",
     "remove me from your list",
     "take me off this list",
     "take me off your list",
-    "opt me out",
-    "do not text me",
-    "dont text me"
+    "do not text",
+    "dont text",
+    "do not contact",
+    "dont contact",
+    "leave me alone"
   ]
 
   @spec classify(String.t()) :: :stop | :start | :help | :none
@@ -58,8 +80,13 @@ defmodule Volley.Keywords do
     cond do
       rest == [] -> false
       Enum.all?(rest, &(&1 in @stop)) -> true
-      true -> Enum.join(rest, " ") in @stop_phrases
+      true -> Enum.join(rest, " ") |> stop_phrase?()
     end
+  end
+
+  defp stop_phrase?(text) do
+    text in @stop_phrases or
+      Enum.any?(@object, fn object -> String.ends_with?(text, " " <> object) and String.replace_suffix(text, " " <> object, "") in @stop_phrases end)
   end
 
   def stop_words, do: @stop
