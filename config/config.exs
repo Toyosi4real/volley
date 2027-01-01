@@ -11,6 +11,18 @@ config :volley,
   ecto_repos: [Volley.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+# SQLite lets one process write at a time. Taking the write lock when a
+# transaction begins lets others wait their turn for it; taken half way, after
+# a read, SQLite refuses at once. The wait is long enough for the launch or
+# import of a very long list, which would otherwise fail every send, receipt
+# and reply that came in meanwhile.
+config :volley, Volley.Repo,
+  default_transaction_mode: :immediate,
+  busy_timeout: 30_000,
+  timeout: 60_000,
+  queue_target: 30_000,
+  queue_interval: 30_000
+
 # Configure the endpoint
 config :volley, VolleyWeb.Endpoint,
   url: [host: "localhost"],
