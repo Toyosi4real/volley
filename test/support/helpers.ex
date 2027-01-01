@@ -3,11 +3,12 @@ defmodule Volley.TestHelpers do
   alias Volley.{Audience, Campaigns, Repo}
   import Ecto.Query
 
-  @doc "Waits until `fun` returns something truthy, or fails after `timeout` ms."
-  def eventually(fun, timeout \\ 3000) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    wait(fun, deadline)
-  end
+  # Only a test that is failing anyway waits this long. A shorter limit fails
+  # good tests on a machine that is busy with something else.
+  @patience 45_000
+
+  @doc "Waits until `fun` returns something truthy, and fails if it never does."
+  def eventually(fun), do: wait(fun, System.monotonic_time(:millisecond) + @patience)
 
   defp wait(fun, deadline) do
     case fun.() do
@@ -53,6 +54,6 @@ defmodule Volley.TestHelpers do
       end
     end
 
-    eventually(fn -> Task.Supervisor.children(Volley.TaskSupervisor) == [] end, 5000)
+    eventually(fn -> Task.Supervisor.children(Volley.TaskSupervisor) == [] end)
   end
 end

@@ -166,7 +166,7 @@ defmodule Volley.MessagingTest do
     assert %{attempts: 1, error: "Not sent: they opted out while this was waiting to go"} = m
     {:ok, _} = Messaging.send_reply(gone, "still there?")
 
-    for _ <- 1..2, do: assert_receive({:sms, _, _}, 1000)
+    for _ <- 1..2, do: assert_receive({:sms, _, _})
     refute_receive {:sms, _, _}, 100
   end
 

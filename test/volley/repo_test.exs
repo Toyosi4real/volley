@@ -33,7 +33,7 @@ defmodule Volley.RepoTest do
         end)
       end)
 
-    assert_receive :locked, 1000
+    assert_receive :locked
 
     others =
       for _ <- 1..20 do

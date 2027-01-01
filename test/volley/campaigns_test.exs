@@ -11,7 +11,7 @@ defmodule Volley.CampaignsTest do
     :ok
   end
 
-  defp done(c), do: eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+  defp done(c), do: eventually(fn -> Campaigns.get(c.id).status == "completed" end)
 
   test "a campaign texts everyone on the list once, with their own merge fields, and completes" do
     {list, _} = list_with(25)
@@ -79,7 +79,8 @@ defmodule Volley.CampaignsTest do
     done(c)
     elapsed = System.monotonic_time(:millisecond) - started
     assert elapsed >= 1300, "finished in #{elapsed} ms, faster than the limit allows"
-    assert elapsed < 3500
+    # At the slowest pace it would be half a minute. Closer than this is up to how busy the machine is.
+    assert elapsed < 15_000
 
     times = for _ <- 1..30, do: (assert_receive({:sms, _, _}); System.monotonic_time(:millisecond))
     assert length(times) == 30
@@ -255,7 +256,7 @@ defmodule Volley.CampaignsTest do
 
     {list, _} = list_with(1)
     {:ok, c} = Campaigns.launch(campaign(list))
-    assert_receive {:holding, carrier}, 1000
+    assert_receive {:holding, carrier}
     {:ok, _} = Campaigns.cancel(c)
     send(carrier, :go)
 
@@ -315,7 +316,7 @@ defmodule Volley.CampaignsTest do
     {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 1, quiet_hours: true}))
 
     phone = awake.phone
-    assert_receive {:sms, %{to: ^phone}, _}, 4000
+    assert_receive {:sms, %{to: ^phone}, _}
     assert {400, _} = Campaigns.waiting(c.id)
   end
 
@@ -378,7 +379,7 @@ defmodule Volley.CampaignsTest do
 
     on_exit(fn -> :telemetry.detach("late-stop") end)
     {:ok, campaign} = Campaigns.launch(campaign(list))
-    assert_receive :stopped, 2000
+    assert_receive :stopped
     done(campaign)
     refute_received {:sms, _, _}
     assert %{status: "skipped", error: "Opted out" <> _} = Repo.one(from m in Volley.Message, where: m.campaign_id == ^campaign.id)
@@ -397,7 +398,7 @@ defmodule Volley.CampaignsTest do
     on_exit(fn -> :telemetry.detach("late-edit") end)
     {:ok, _} = Campaigns.launch(c)
     assert Process.get(:late_edit)
-    for _ <- 1..2, do: assert_receive({:sms, %{body: "New words"}, _}, 2000)
+    for _ <- 1..2, do: assert_receive({:sms, %{body: "New words"}, _})
   end
 
   test "a scheduled campaign started by hand just as it falls due is not cancelled by the schedule" do

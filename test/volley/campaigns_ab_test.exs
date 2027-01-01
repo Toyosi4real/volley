@@ -15,8 +15,8 @@ defmodule Volley.CampaignsABTest do
   end
 
   defp ab_campaign(list, attrs \\ %{}), do: campaign(list, Map.merge(%{body: @a, ab_test: true, body_b: @b, ab_sample_percent: 20, ab_wait_minutes: 60}, attrs))
-  defp phase(c, phase), do: eventually(fn -> Campaigns.get(c.id).ab_phase == phase end, 6000)
-  defp done(c), do: eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+  defp phase(c, phase), do: eventually(fn -> Campaigns.get(c.id).ab_phase == phase end)
+  defp done(c), do: eventually(fn -> Campaigns.get(c.id).status == "completed" end)
   defp wait_over(c), do: Repo.update_all(from(x in Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
   defp group(c, variant), do: Repo.all(from m in Message, where: m.campaign_id == ^c.id and m.ab_sample and m.variant == ^variant, order_by: m.id, preload: [:contact])
   defp held(c), do: Repo.all(from m in Message, where: m.campaign_id == ^c.id and m.kind == "campaign" and not m.ab_sample, order_by: m.id, preload: [:contact])

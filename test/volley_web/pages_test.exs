@@ -92,8 +92,8 @@ defmodule VolleyWeb.PagesTest do
     render_click(view, "confirm")
     [%{campaign: c}] = Campaigns.list()
     assert_redirect(view, "/campaigns/#{c.id}")
-    assert_receive {:sms, %{to: "+14155550101", body: "Hi Person1, sale on. Reply STOP to opt out."}, _}, 2000
-    assert_receive {:sms, %{to: "+14155550102"}, _}, 2000
+    assert_receive {:sms, %{to: "+14155550101", body: "Hi Person1, sale on. Reply STOP to opt out."}, _}
+    assert_receive {:sms, %{to: "+14155550102"}, _}
     eventually(fn -> Campaigns.get(c.id).status == "completed" end)
   end
 
@@ -150,7 +150,7 @@ defmodule VolleyWeb.PagesTest do
     assert_redirect(view, "/campaigns/#{c.id}")
     assert %{ab_test: true, body_b: "Hi {{first_name}} - want first pick of the sale?", ab_sample_percent: 40, ab_wait_minutes: 60, ab_fallback: "a"} = c
 
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end, 6000)
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end)
     {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
     assert html =~ "A/B test"
     assert html =~ "Waiting for replies"
@@ -167,7 +167,7 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "58.3%"
 
     Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
     html = eventually(fn -> html = render(view); html =~ "Variant B won." && html end)
     assert html =~ "B drew replies from 58.3% (7 of 12) against 0.0% (0 of 12) for A."
     assert html =~ "Variant B goes to everyone else."
@@ -183,9 +183,9 @@ defmodule VolleyWeb.PagesTest do
   test "with no clear winner and the campaign set to ask, the page asks and sends what is chosen", %{conn: conn} do
     {list, _} = list_with(40)
     {:ok, c} = Campaigns.launch(campaign(list, %{name: "Ask me", ab_test: true, body_b: "Hello again {{first_name}}", ab_sample_percent: 50, ab_fallback: "ask"}))
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end, 6000)
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end)
     Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "undecided" end, 6000)
+    eventually(fn -> Campaigns.get(c.id).ab_phase == "undecided" end)
 
     {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
     assert html =~ "Needs your choice"
@@ -200,7 +200,7 @@ defmodule VolleyWeb.PagesTest do
     assert Campaigns.get(c.id).ab_phase == "undecided"
     html = render_click(view, "choose", %{"v" => "b"})
     assert html =~ "You chose variant B for everyone else."
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end, 8000)
+    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
     assert %{sent: 40} = Campaigns.stats(c.id)
     # A forged second choice changes nothing.
     render_click(view, "choose", %{"v" => "a"})
