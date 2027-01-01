@@ -49,12 +49,14 @@ defmodule VolleyWeb.Format do
   defp span(s) when s < 172_800, do: "1 day"
   defp span(s), do: "#{div(s, 86_400)} days"
 
-  @doc "A time in the workspace's zone: `Dec 26, 3:04 pm`."
-  def at(nil, _zone), do: "–"
+  @doc "A time in the workspace's zone: `Dec 26, 3:04 pm`, with the year when it is more than half a year off."
+  def at(t, zone, now \\ DateTime.utc_now())
+  def at(nil, _zone, _now), do: "–"
+  def at(%DateTime{} = t, zone, now), do: "#{date(t, zone, now)}, #{t |> local(zone) |> clock()}"
 
-  def at(%DateTime{} = t, zone) do
+  defp date(t, zone, now) do
     local = local(t, zone)
-    "#{Calendar.strftime(local, "%b")} #{local.day}, #{clock(local)}"
+    "#{Calendar.strftime(local, "%b")} #{local.day}#{if abs(DateTime.diff(now, t, :day)) > 180, do: ", #{local.year}"}"
   end
 
   def clock(%DateTime{} = t, zone), do: t |> local(zone) |> clock()
@@ -71,7 +73,7 @@ defmodule VolleyWeb.Format do
     case Date.diff(today, DateTime.to_date(local)) do
       0 -> "Today"
       1 -> "Yesterday"
-      _ -> "#{Calendar.strftime(local, "%A")}, #{Calendar.strftime(local, "%b")} #{local.day}"
+      _ -> "#{Calendar.strftime(local, "%A")}, #{date(t, zone, DateTime.utc_now())}"
     end
   end
 

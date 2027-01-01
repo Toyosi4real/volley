@@ -47,7 +47,10 @@ defmodule VolleyWeb.FormatTest do
     assert Format.initials(%{first_name: "amara", last_name: "Okafor"}) == "AO"
     assert Format.initials(%{first_name: nil, last_name: ""}) == "#"
     assert Format.contact_name(%{first_name: nil, last_name: nil, phone: "+14155550123"}) == "+1 (415) 555-0123"
-    assert Format.at(~U[2026-12-26 20:04:00Z], "America/New_York") == "Dec 26, 3:04 pm"
+    assert Format.at(~U[2026-12-26 20:04:00Z], "America/New_York", ~U[2027-01-05 12:00:00Z]) == "Dec 26, 3:04 pm"
+    # A year ago is not last month.
+    assert Format.at(~U[2026-12-26 20:04:00Z], "America/New_York", ~U[2028-01-05 12:00:00Z]) == "Dec 26, 2026, 3:04 pm"
+    assert Format.day(~U[2020-03-06 12:00:00Z], "Etc/UTC") == "Friday, Mar 6, 2020"
   end
 
   test "waits and countdowns" do
