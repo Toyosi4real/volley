@@ -230,4 +230,10 @@ defmodule Volley.AudienceTest do
     {:ok, headers, rows} = Audience.read_csv("name,phone\nAmara,555-0101\n")
     assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
   end
+
+  test "an opt-out column with short dates, or that says someone is not subscribed, is understood" do
+    marked = fn cell -> Audience.plan_import([{2, ["4155550101", cell]}], %{phone: 0, opt_out: 1}).marked_out end
+    for cell <- ["5/12/24", "12-May-24", "05.12.24 10:31", "Not subscribed", "No longer subscribed", "Revoked", "2024-05-12"], do: assert({cell, marked.(cell)} == {cell, 1})
+    for cell <- ["", "no", "0", "Subscribed", "Not opted out", "n/a", "never", "Active"], do: assert({cell, marked.(cell)} == {cell, 0})
+  end
 end

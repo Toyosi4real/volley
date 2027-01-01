@@ -336,10 +336,15 @@ defmodule Volley.Audience do
   end
 
   # "Opted out", "Unsubscribed", "STOP", a yes in a column about opting out,
-  # or the date it happened. "Subscribed", "No", "0" and an empty cell are not.
+  # or the date it happened, and "Not subscribed". "Subscribed", "No", "0" and an empty cell are not.
   defp opted_out_cell?(cell) when is_binary(cell) do
     text = cell |> String.trim() |> String.downcase()
-    text =~ ~r/^(yes|y|true|1|x|✓|stop(ped)?|blocked|dnc)$|opt(ed)?[ _-]?out|unsubscribed|do[ _-]?not|\b(19|20)\d\d\b/u and not (text =~ ~r/^not? /)
+    never? = text =~ ~r/^(not|no longer|un)[ _-]?subscribed$|^not opted[ _-]?in$/
+
+    never? or
+      (text =~ ~r/^(yes|y|true|1|x|✓|stop(ped)?|blocked|dnc|revoked|withdrawn)$|opt(ed)?[ _-]?out|unsubscribed|do[ _-]?not|\b(19|20)\d\d\b/u and not (text =~ ~r/^not? /)) or
+      # the day it happened, with a short year or a month by name: 5/12/24, 12-May-24
+      text =~ ~r"^\d{1,2}([/.\- ])(\d{1,2}|[a-z]{3,9})\1\d{2}\b"
   end
 
   defp opted_out_cell?(_), do: false
