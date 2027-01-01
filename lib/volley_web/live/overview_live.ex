@@ -17,7 +17,7 @@ defmodule VolleyWeb.OverviewLive do
     assign(socket,
       o: Stats.overview(30),
       daily: daily,
-      peak: daily |> Enum.map(&(&1.delivered + &1.failed)) |> Enum.max() |> max(1),
+      peak: daily |> Enum.map(&(&1.delivered + &1.waiting + &1.failed)) |> Enum.max() |> max(1),
       active: Enum.filter(campaigns, &(&1.campaign.status in ["running", "paused", "scheduled"])),
       recent: campaigns |> Enum.filter(&(&1.campaign.status in ["completed", "cancelled"])) |> Enum.take(5),
       any_campaigns: campaigns != [],
@@ -74,7 +74,7 @@ defmodule VolleyWeb.OverviewLive do
               <h2>Messages by day</h2>
               <p>Last 14 days · sent, by outcome</p>
             </div>
-            <div class="legend"><span><i class="sw d-delivered"></i>Delivered</span><span><i class="sw d-failed"></i>Failed</span></div>
+            <div class="legend"><span><i class="sw d-delivered"></i>Delivered</span><span :if={Enum.any?(@daily, &(&1.waiting > 0))}><i class="sw d-sent"></i>Awaiting receipt</span><span><i class="sw d-failed"></i>Failed</span></div>
           </header>
           <div class="chart" :if={@o.sent > 0 or @peak > 1}>
             <svg viewBox="0 0 720 262" role="img" aria-label="Messages delivered and failed on each of the last 14 days">
@@ -83,10 +83,11 @@ defmodule VolleyWeb.OverviewLive do
                 <text x="36" y={24 + i * 50} class="axis" text-anchor="end">{short(t)}</text>
               </g>
               <line x1="44" x2="712" y1="220" y2="220" class="base" />
-              <g :for={{d, i} <- Enum.with_index(@daily)} class="bar" data-tip={"#{Calendar.strftime(d.date, "%a %b")} #{d.date.day}: #{num(d.delivered)} delivered, #{num(d.failed)} failed"}>
+              <g :for={{d, i} <- Enum.with_index(@daily)} class="bar" data-tip={"#{Calendar.strftime(d.date, "%a %b")} #{d.date.day}: #{num(d.delivered)} delivered, #{if d.waiting > 0, do: "#{num(d.waiting)} awaiting a receipt, "}#{num(d.failed)} failed"}>
                 <rect x={48 + i * 47.4} y="14" width="44" height="210" class="hit" />
                 <rect :if={d.delivered > 0} x={56 + i * 47.4} y={220 - d.delivered * 200 / @top} width="28" height={max(d.delivered * 200 / @top, 1.5)} rx="3" class="b-delivered" />
-                <rect :if={d.failed > 0} x={56 + i * 47.4} y={220 - (d.delivered + d.failed) * 200 / @top - 2} width="28" height={max(d.failed * 200 / @top, 1.5)} rx="2" class="b-failed" />
+                <rect :if={d.waiting > 0} x={56 + i * 47.4} y={220 - (d.delivered + d.waiting) * 200 / @top - if(d.delivered > 0, do: 2, else: 0)} width="28" height={max(d.waiting * 200 / @top, 1.5)} rx="2" class="b-sent" />
+                <rect :if={d.failed > 0} x={56 + i * 47.4} y={220 - (d.delivered + d.waiting + d.failed) * 200 / @top - if(d.waiting > 0 and d.delivered > 0, do: 4, else: 2)} width="28" height={max(d.failed * 200 / @top, 1.5)} rx="2" class="b-failed" />
                 <text x={70 + i * 47.4} y="243" class="axis" text-anchor="middle">{if rem(i, 2) == 1 or i == 13, do: "#{Calendar.strftime(d.date, "%b")} #{d.date.day}", else: ""}</text>
               </g>
             </svg>

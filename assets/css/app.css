@@ -118,7 +118,7 @@ code { font: 600 11px ui-monospace, "SF Mono", Menlo, monospace; background: var
 .grid { stroke: var(--line-2); stroke-width: 1; }
 .base { stroke: var(--line); stroke-width: 1; }
 .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.b-delivered { fill: var(--delivered); } .b-failed { fill: var(--failed); }
+.b-delivered { fill: var(--delivered); } .b-sent { fill: var(--sent); } .b-failed { fill: var(--failed); }
 .bar .hit { fill: transparent; }
 .bar:hover .hit { fill: var(--line-2); }
 .tip { position: fixed; z-index: 60; background: var(--ink); color: var(--surface); font-size: 12px; font-weight: 540; padding: 6px 10px; border-radius: 7px; pointer-events: none; white-space: nowrap; box-shadow: var(--pop); }

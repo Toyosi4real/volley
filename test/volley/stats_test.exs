@@ -53,8 +53,11 @@ defmodule Volley.StatsTest do
     today = Date.utc_today()
     assert Enum.map(days, & &1.date) == Enum.map(6..0//-1, &Date.add(today, -&1))
     assert %{delivered: 0, failed: 1} = List.last(days)
-    assert %{delivered: 1, failed: 0} = Enum.at(days, 4)
-    assert Enum.sum(Enum.map(days, &(&1.delivered + &1.failed))) == 2
+    assert %{delivered: 0, waiting: 1, failed: 0} = Enum.at(days, 4)
+    # Sent is not delivered until the carrier says so.
+    Messaging.record_status(mc.id, "delivered", nil)
+    assert %{delivered: 1, waiting: 0} = Enum.at(Stats.daily(7), 4)
+    assert Enum.sum(Enum.map(days, &(&1.delivered + &1.waiting + &1.failed))) == 2
   end
 
   test "days are cut at the workspace's midnight, not at UTC's" do
@@ -63,7 +66,7 @@ defmodule Volley.StatsTest do
     at = DateTime.new!(Date.utc_today(), ~T[03:30:00], "Etc/UTC")
     Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [sent_at: at])
 
-    on = fn zone -> Stats.daily(3, zone) |> Enum.find(&(&1.delivered == 1)) |> Map.fetch!(:date) end
+    on = fn zone -> Stats.daily(3, zone) |> Enum.find(&(&1.waiting == 1)) |> Map.fetch!(:date) end
     assert on.("Africa/Lagos") == Date.utc_today()
     assert on.("America/New_York") == Date.add(Date.utc_today(), -1)
   end
@@ -73,7 +76,7 @@ defmodule Volley.StatsTest do
     now = ~U[2026-03-10 16:00:00Z]
     on = fn at, zone ->
       Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [sent_at: at])
-      Stats.daily(14, zone, now) |> Enum.find(&(&1.delivered == 1)) |> Map.fetch!(:date)
+      Stats.daily(14, zone, now) |> Enum.find(&(&1.waiting == 1)) |> Map.fetch!(:date)
     end
 
     # New York moved to summer time on March 8. 04:30 UTC on the 7th was 23:30 on the 6th there.

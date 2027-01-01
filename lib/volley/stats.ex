@@ -21,8 +21,8 @@ defmodule Volley.Stats do
   end
 
   @doc """
-  Delivered and failed per day for the last `days` days in the given zone,
-  oldest first.
+  Messages per day for the last `days` days in the given zone, oldest first:
+  delivered, failed, and `waiting`, the ones with no receipt yet.
   """
   def daily(days \\ 14, zone \\ "Etc/UTC", now \\ DateTime.utc_now()) do
     today = now |> VolleyWeb.Format.local(zone) |> DateTime.to_date()
@@ -32,14 +32,14 @@ defmodule Volley.Stats do
       date = Date.add(today, -i)
       {from, to} = {midnight(date, zone), midnight(Date.add(date, 1), zone)}
 
-      {ok, bad} =
+      {ok, bad, waiting} =
         Repo.one(
           from m in Message,
             where: m.kind == "campaign" and m.sent_at >= ^from and m.sent_at < ^to,
-            select: {filter(count(m.id), m.status != "failed"), filter(count(m.id), m.status == "failed")}
+            select: {filter(count(m.id), m.status == "delivered"), filter(count(m.id), m.status == "failed"), filter(count(m.id), m.status not in ["delivered", "failed"])}
         )
 
-      %{date: date, delivered: ok, failed: bad}
+      %{date: date, delivered: ok, failed: bad, waiting: waiting}
     end
   end
 
