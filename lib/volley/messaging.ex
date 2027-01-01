@@ -114,8 +114,24 @@ defmodule Volley.Messaging do
   many pictures or files came with it; the conversation mentions them.
   """
   def receive_inbound(from, body, opts \\ []) when is_binary(body) do
-    known = opts[:id] && Repo.one(from m in Message, where: m.carrier_id == ^opts[:id] and m.kind == "inbound", limit: 1)
-    if known, do: {:ok, known}, else: take_in(from, body, opts)
+    settings = Settings.all()
+
+    case Phone.normalize(from, settings["default_country"]) do
+      {:ok, phone} ->
+        # All or nothing: a STOP stored without its opt-out would look taken in
+        # when the carrier delivers it again, and the opt-out would be lost.
+        {:ok, {inbound, after_commit}} =
+          Repo.transaction(fn ->
+            known = opts[:id] && Repo.one(from m in Message, where: m.carrier_id == ^opts[:id] and m.kind == "inbound", limit: 1)
+            if known, do: {known, fn -> :ok end}, else: take_in(phone, body, settings, opts)
+          end)
+
+        after_commit.()
+        {:ok, inbound}
+
+      {:error, why} ->
+        {:error, "sender #{inspect(from)} is not a phone number (#{why})"}
+    end
   end
 
   # A picture on its own has no text, and would show as an empty bubble.
@@ -125,56 +141,48 @@ defmodule Volley.Messaging do
   @doc "What the person wrote, without the note about pictures added to a stored reply."
   def words(body), do: String.replace(body, ~r/\n?\[[\w ]+ attached, not shown here\]\z/, "")
 
-  defp take_in(from, body, opts) do
-    settings = Settings.all()
+  # Returns the stored reply, and what to do once it is safely stored: answer a keyword and tell the open pages.
+  defp take_in(phone, body, settings, opts) do
+    contact = find_or_create(phone)
+    now = now()
+    body = String.slice(body, 0, 1600)
 
-    with {:ok, phone} <- Phone.normalize(from, settings["default_country"]) do
-      contact = find_or_create(phone)
-      now = now()
-      body = String.slice(body, 0, 1600)
+    source =
+      Repo.one(
+        from m in Message,
+          where: m.contact_id == ^contact.id and m.kind == "campaign" and m.status in ["sent", "delivered"] and m.sent_at > ^DateTime.add(now, -7, :day),
+          order_by: [desc: m.id],
+          limit: 1
+      )
 
-      source =
-        Repo.one(
-          from m in Message,
-            where: m.contact_id == ^contact.id and m.kind == "campaign" and m.status in ["sent", "delivered"] and m.sent_at > ^DateTime.add(now, -7, :day),
-            order_by: [desc: m.id],
-            limit: 1
-        )
+    inbound =
+      Repo.insert!(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: with_media(body, opts[:media]), segments: Segments.count(body).segments, status: "received", carrier_id: opts[:id]})
 
-      {:ok, inbound} =
-        Repo.insert(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: with_media(body, opts[:media]), segments: Segments.count(body).segments, status: "received", carrier_id: opts[:id]})
+    keyword = Keywords.classify(body)
 
-      keyword = Keywords.classify(body)
+    # An opt-out is counted as one, not as a reply as well: a campaign that
+    # drives people away should not look like one that gets them talking.
+    if source && is_nil(source.replied_at) && keyword != :stop, do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
+    Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])
 
-      # An opt-out is counted as one, not as a reply as well: a campaign that
-      # drives people away should not look like one that gets them talking.
-      if source && is_nil(source.replied_at) && keyword != :stop, do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
-      Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])
-
+    answer =
       case keyword do
-        :stop ->
-          # Confirmed once: someone already opted out who says STOP again is sent nothing more.
-          if Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword")), do: auto_reply(contact, settings["stop_reply"], settings)
-
-        :start ->
-          # Answered only when it changed something. "Yes" from someone who never
-          # opted out is an answer to the campaign, not a request to rejoin.
-          if Audience.opt_in(contact), do: auto_reply(contact, settings["start_reply"], settings)
-
-        :help ->
-          auto_reply(contact, settings["help_reply"], settings)
-
-        :none ->
-          :ok
+        # Confirmed once: someone already opted out who says STOP again is sent nothing more.
+        :stop -> Audience.opt_out(contact, if(source, do: "campaign:#{source.campaign_id}", else: "keyword")) && "stop_reply"
+        # Answered only when it changed something. "Yes" from someone who never
+        # opted out is an answer to the campaign, not a request to rejoin.
+        :start -> Audience.opt_in(contact) && "start_reply"
+        :help -> "help_reply"
+        :none -> nil
       end
 
-      Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:inbound, contact.id})
-      Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
-      if source, do: changed(source)
-      {:ok, inbound}
-    else
-      {:error, why} -> {:error, "sender #{inspect(from)} is not a phone number (#{why})"}
-    end
+    {inbound,
+     fn ->
+       if answer, do: auto_reply(contact, settings[answer], settings)
+       Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:inbound, contact.id})
+       Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+       if source, do: changed(source)
+     end}
   end
 
   defp find_or_create(phone) do

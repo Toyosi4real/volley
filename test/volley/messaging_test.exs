@@ -211,4 +211,16 @@ defmodule Volley.MessagingTest do
     :ok = Messaging.record_status(m.id, "failed", "Unreachable")
     assert {:ok, _} = Messaging.send_reply(c, "On our way")
   end
+
+  test "a STOP that could not be recorded is not half taken in: delivered again, it still opts them out" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550150"})
+    Repo.query!("CREATE TRIGGER trouble BEFORE UPDATE OF status ON contacts BEGIN SELECT RAISE(ABORT, 'disk trouble'); END")
+    assert_raise Exqlite.Error, fn -> Messaging.receive_inbound(c.phone, "STOP", id: "SM1") end
+    assert Messaging.thread(c.id) == []
+
+    Repo.query!("DROP TRIGGER trouble")
+    {:ok, _} = Messaging.receive_inbound(c.phone, "STOP", id: "SM1")
+    assert Audience.get_contact(c.id).status == "opted_out"
+    assert_receive {:sms, %{kind: "auto"}, _}
+  end
 end
