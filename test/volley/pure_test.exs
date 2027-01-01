@@ -175,6 +175,8 @@ defmodule Volley.PureTest do
     test "semicolons and tabs are recognised from the header" do
       assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("a;b\n1;2\n")
       assert {:ok, [["a", "b"], ["1,5", "2"]]} = Csv.parse("a\tb\n1,5\t2")
+      # a blank line on top says nothing either
+      assert {:ok, [["a", "b"], ["1", "2"]]} = Csv.parse("\r\n \na;b\n1;2\n")
       # one inside a quoted header says nothing about the file
       assert {:ok, [["Name, first, last", "phone"], ["Amara", "415"]]} = Csv.parse("\"Name, first, last\";phone\nAmara;415")
     end

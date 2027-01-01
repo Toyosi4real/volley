@@ -92,10 +92,17 @@ defmodule Volley.Csv do
     if text =~ ~r/[",;\r\n\t]/, do: ["\"", String.replace(text, "\"", "\"\""), "\""], else: text
   end
 
-  @doc "Guesses the separator from the first line, leaving out what is inside quotes."
+  @doc "Guesses the separator from the first line with something on it, leaving out what is inside quotes."
   def separator(data) do
-    line = Regex.replace(~r/"[^"]*"/, data |> String.split(~r/\r\n?|\n/, parts: 2) |> hd(), "")
+    line = Regex.replace(~r/"[^"]*"/, first_line(data), "")
     Enum.max_by([?,, ?;, ?\t], fn c -> line |> String.to_charlist() |> Enum.count(&(&1 == c)) end)
+  end
+
+  defp first_line(data) do
+    case String.split(data, ~r/\r\n?|\n/, parts: 2) do
+      [line, rest] -> if String.trim(line) == "", do: first_line(rest), else: line
+      [line] -> line
+    end
   end
 
   # field: text so far; row: fields so far, reversed; acc: rows so far, reversed
