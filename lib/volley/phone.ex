@@ -55,22 +55,29 @@ defmodule Volley.Phone do
   def normalize(raw, country \\ "US")
 
   def normalize(raw, country) when is_binary(raw) do
-    trimmed = tidy(raw)
+    trimmed = if plain?(raw), do: String.trim(raw), else: tidy(raw)
     # "+44 (0)20 7946 0958": the bracketed zero is only dialled inside the country
-    trimmed = if trimmed =~ ~r/^(\+|00)/, do: String.replace(trimmed, ~r/\(\s*0\s*\)/, ""), else: trimmed
-    cleaned = String.replace(trimmed, ~r/[\s\-\.\(\)\/]/u, "")
+    abroad? = String.starts_with?(trimmed, ["+", "00"]) and String.contains?(trimmed, "(")
+    trimmed = if abroad?, do: String.replace(trimmed, ~r/\(\s*0\s*\)/, ""), else: trimmed
+    cleaned = if plain?(trimmed), do: for(<<c <- trimmed>>, c == ?+ or c in ?0..?9, into: "", do: <<c>>), else: String.replace(trimmed, ~r/[\s\-\.\(\)\/]/u, "")
 
     cond do
       trimmed == "" -> {:error, "empty"}
-      trimmed =~ ~r/^\d([.,]\d+)?e\+?\d+$/i -> {:error, "a spreadsheet shortened it and the digits are lost; format the column as text and export it again"}
-      String.match?(cleaned, ~r/[^\d+]/) -> {:error, "contains letters or symbols"}
-      String.starts_with?(cleaned, "+") -> international(String.slice(cleaned, 1..-1//1))
-      String.starts_with?(cleaned, "00") -> international(String.slice(cleaned, 2..-1//1))
+      String.contains?(trimmed, ["e", "E"]) and trimmed =~ ~r/^\d([.,]\d+)?e\+?\d+$/i -> {:error, "a spreadsheet shortened it and the digits are lost; format the column as text and export it again"}
+      not plain?(cleaned) -> {:error, "contains letters or symbols"}
+      String.starts_with?(cleaned, "+") -> international(drop(cleaned, 1))
+      String.starts_with?(cleaned, "00") -> international(drop(cleaned, 2))
       true -> national(cleaned, country)
     end
   end
 
   def normalize(_, _), do: {:error, "empty"}
+
+  # Most numbers in a file are only digits and the usual punctuation, and need
+  # none of the patterns below, which are slow over a hundred thousand rows.
+  # A dot is left to them: it may be a decimal point.
+  defp plain?(<<c, rest::binary>>) when c in ?0..?9 or c in ~c"+-() /", do: plain?(rest)
+  defp plain?(rest), do: rest == ""
 
   # What copying leaves around a number: invisible marks from address books and
   # web pages, typographic dashes and spaces, a "tel:" link, and the ".0" a
@@ -91,17 +98,20 @@ defmodule Volley.Phone do
     cond do
       String.contains?(digits, "+") -> {:error, "contains letters or symbols"}
       String.starts_with?(digits, "0") -> {:error, "country code cannot start with 0"}
-      String.length(digits) < 8 -> {:error, "too short"}
-      String.length(digits) > 15 -> {:error, "too long"}
-      String.starts_with?(digits, "1") -> nanp(String.slice(digits, 1..-1//1))
+      byte_size(digits) < 8 -> {:error, "too short"}
+      byte_size(digits) > 15 -> {:error, "too long"}
+      String.starts_with?(digits, "1") -> nanp(drop(digits, 1))
       true -> {:ok, "+" <> digits}
     end
   end
 
+  # By now a number is digits and pluses only, one byte each.
+  defp drop(digits, n), do: binary_part(digits, n, byte_size(digits) - n)
+
   defp drop_trunk_zero(digits) do
     case Enum.find(@zero_trunk_codes, &String.starts_with?(digits, &1 <> "0")) do
       nil -> digits
-      code -> code <> String.slice(digits, (String.length(code) + 1)..-1//1)
+      code -> code <> drop(digits, byte_size(code) + 1)
     end
   end
 
@@ -111,20 +121,20 @@ defmodule Volley.Phone do
         {:error, "unknown default country #{country}"}
 
       {"1", _, _} ->
-        nanp(if String.length(digits) == 11 and String.starts_with?(digits, "1"), do: String.slice(digits, 1..-1//1), else: digits)
+        nanp(if byte_size(digits) == 11 and String.starts_with?(digits, "1"), do: drop(digits, 1), else: digits)
 
       {code, lengths, trunk} ->
-        local = if String.starts_with?(digits, trunk), do: String.slice(digits, String.length(trunk)..-1//1), else: digits
+        local = if String.starts_with?(digits, trunk), do: drop(digits, byte_size(trunk)), else: digits
         # "447911123456": the country code with its plus left off. It is longer
         # than any national number, so it cannot be mistaken for one.
-        abroad = if String.starts_with?(digits, code) and String.length(digits) > Enum.max(lengths), do: digits |> drop_trunk_zero() |> String.slice(String.length(code)..-1//1), else: ""
+        abroad = if String.starts_with?(digits, code) and byte_size(digits) > Enum.max(lengths), do: digits |> drop_trunk_zero() |> drop(byte_size(code)), else: ""
 
         cond do
-          String.length(abroad) in lengths and not String.contains?(abroad, "+") -> {:ok, "+" <> code <> abroad}
+          byte_size(abroad) in lengths and not String.contains?(abroad, "+") -> {:ok, "+" <> code <> abroad}
           String.contains?(digits, "+") -> {:error, "contains letters or symbols"}
-          String.length(local) < Enum.min(lengths) -> {:error, "too short"}
-          String.length(local) > Enum.max(lengths) -> {:error, "too long"}
-          String.length(local) in lengths -> {:ok, "+" <> code <> local}
+          byte_size(local) < Enum.min(lengths) -> {:error, "too short"}
+          byte_size(local) > Enum.max(lengths) -> {:error, "too long"}
+          byte_size(local) in lengths -> {:ok, "+" <> code <> local}
           true -> {:error, "wrong length"}
         end
     end
@@ -134,10 +144,10 @@ defmodule Volley.Phone do
   defp nanp(digits) do
     cond do
       String.contains?(digits, "+") -> {:error, "contains letters or symbols"}
-      String.length(digits) < 10 -> {:error, "too short"}
-      String.length(digits) > 10 -> {:error, "too long"}
-      not String.match?(digits, ~r/^[2-9]\d{2}[2-9]\d{6}$/) -> {:error, "not a valid North American number"}
-      true -> {:ok, "+1" <> digits}
+      byte_size(digits) < 10 -> {:error, "too short"}
+      byte_size(digits) > 10 -> {:error, "too long"}
+      match?(<<area, _, _, exchange, _::binary>> when area in ?2..?9 and exchange in ?2..?9, digits) -> {:ok, "+1" <> digits}
+      true -> {:error, "not a valid North American number"}
     end
   end
 
@@ -150,7 +160,7 @@ defmodule Volley.Phone do
   def pretty("+" <> digits = other) do
     case Enum.find(@codes, &String.starts_with?(digits, &1)) do
       nil -> other
-      code -> Enum.join(["+" <> code | digits |> String.slice(String.length(code)..-1//1) |> groups()], " ")
+      code -> Enum.join(["+" <> code | digits |> drop(byte_size(code)) |> groups()], " ")
     end
   end
 
