@@ -32,4 +32,18 @@ defmodule Volley.RuntimeConfigTest do
     assert_raise RuntimeError, ~r/VOLLEY_PASSWORD is needed/, fn -> read(%{"VOLLEY_PASSWORD" => ""}) end
     assert_raise RuntimeError, ~r/VOLLEY_USER is needed/, fn -> read(%{"VOLLEY_USER" => "", "VOLLEY_PASSWORD" => "p"}) end
   end
+
+  test "a Twilio account that is only partly set up stops the start instead of quietly simulating" do
+    twilio = %{"TWILIO_ACCOUNT_SID" => "AC1", "TWILIO_AUTH_TOKEN" => "t", "TWILIO_FROM" => "+15005550006"}
+    config = read(Map.merge(@needed, twilio))
+    assert config[:carrier] == Volley.Carrier.Twilio
+    assert config[Volley.Carrier.Twilio] == [account_sid: "AC1", auth_token: "t", from: "+15005550006", public_url: nil]
+
+    assert_raise RuntimeError, ~r/^TWILIO_FROM must be set as well/, fn -> read(%{"TWILIO_FROM" => " "}) end
+    assert_raise RuntimeError, ~r/^TWILIO_AUTH_TOKEN and TWILIO_FROM must be set/, fn -> read(%{"TWILIO_AUTH_TOKEN" => nil}) end
+
+    # An address Twilio could not call back on would lose every receipt and reply.
+    assert read(Map.put(twilio, "PUBLIC_URL", "https://sms.example.com"))[Volley.Carrier.Twilio][:public_url] == "https://sms.example.com"
+    assert_raise RuntimeError, ~r/PUBLIC_URL must be a full address/, fn -> read(%{"PUBLIC_URL" => "sms.example.com"}) end
+  end
 end

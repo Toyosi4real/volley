@@ -119,7 +119,8 @@ TWILIO_ACCOUNT_SID=AC… TWILIO_AUTH_TOKEN=… TWILIO_FROM=+1… PUBLIC_URL=http
 
 `TWILIO_FROM` is a phone number or a messaging service id (`MG…`). `PUBLIC_URL` is where Twilio can reach
 Volley; point the number's incoming-message webhook at `PUBLIC_URL/webhooks/twilio/inbound`. Delivery
-receipts are requested per message. Both webhooks reject any request that does not carry a valid Twilio
+receipts are requested per message. With only some of the three `TWILIO_` variables set Volley does not
+start, rather than quietly simulate. Both webhooks reject any request that does not carry a valid Twilio
 signature.
 
 ### Other settings

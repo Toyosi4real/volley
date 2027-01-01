@@ -31,18 +31,32 @@ end
 config :volley, VolleyWeb.Endpoint,
   http: [port: String.to_integer(env.("PORT") || "4000")]
 
-# Twilio is used only when all three are set; otherwise the built-in simulator stands in.
-with sid when is_binary(sid) <- env.("TWILIO_ACCOUNT_SID"),
-     token when is_binary(token) <- env.("TWILIO_AUTH_TOKEN"),
-     from when is_binary(from) <- env.("TWILIO_FROM"),
-     true <- config_env() != :test do
-  config :volley, carrier: Volley.Carrier.Twilio
+# Twilio is used when all three are set, and the built-in simulator when none is.
+twilio = Map.new(["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM"], &{&1, env.(&1)})
+missing = for {name, nil} <- twilio, do: name
 
-  config :volley, Volley.Carrier.Twilio,
-    account_sid: sid,
-    auth_token: token,
-    from: from,
-    public_url: env.("PUBLIC_URL")
+cond do
+  config_env() == :test or length(missing) == 3 ->
+    :ok
+
+  # Some of them is a mistake. The simulator would take over and report every message delivered, with nobody texted.
+  missing != [] ->
+    raise "#{Enum.join(missing, " and ")} must be set as well to send through Twilio. To use the simulator, unset the other TWILIO_ variables"
+
+  true ->
+    public_url = env.("PUBLIC_URL")
+
+    if public_url && not (public_url =~ ~r{^https?://[^/\s]+}i) do
+      raise "PUBLIC_URL must be a full address, such as https://sms.example.com, and is #{inspect(public_url)}"
+    end
+
+    config :volley, carrier: Volley.Carrier.Twilio
+
+    config :volley, Volley.Carrier.Twilio,
+      account_sid: twilio["TWILIO_ACCOUNT_SID"],
+      auth_token: twilio["TWILIO_AUTH_TOKEN"],
+      from: twilio["TWILIO_FROM"],
+      public_url: public_url
 end
 
 case {env.("VOLLEY_USER"), env.("VOLLEY_PASSWORD")} do
