@@ -19,7 +19,7 @@ defmodule VolleyWeb.OverviewLive do
       daily: daily,
       peak: daily |> Enum.map(&(&1.delivered + &1.waiting + &1.failed)) |> Enum.max() |> max(1),
       active: Enum.filter(campaigns, &(&1.campaign.status in ["running", "paused", "scheduled"])),
-      recent: campaigns |> Enum.filter(&(&1.campaign.status in ["completed", "cancelled"])) |> Enum.take(5),
+      recent: campaigns |> Enum.filter(&(&1.campaign.status in ["completed", "cancelled"])) |> Enum.sort_by(& &1.campaign.finished_at, {:desc, DateTime}) |> Enum.take(5),
       any_campaigns: campaigns != [],
       conversations: Messaging.conversations(%{limit: 5})
     )

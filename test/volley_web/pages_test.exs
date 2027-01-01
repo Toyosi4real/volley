@@ -499,4 +499,15 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/")
     assert view |> element("#daily-figures tbody tr:last-child") |> render() =~ ~r/<td[^>]*>0<.*<td[^>]*>2<.*<td[^>]*>0</s
   end
+
+  test "the overview lists what finished last, whenever it was written", %{conn: conn} do
+    {list, _} = list_with(1)
+    for {i, ago} <- [{1, 1}, {2, 10}, {3, 20}, {4, 30}, {5, 40}, {6, 50}] do
+      c = campaign(list, %{name: "Campaign #{i}"})
+      Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [status: "completed", finished_at: DateTime.add(DateTime.utc_now(:second), -ago, :minute)])
+    end
+
+    {:ok, _, html} = live(conn, "/")
+    assert Regex.scan(~r/>Campaign (\d)</, html, capture: :all_but_first) |> List.flatten() == ~w(1 2 3 4 5)
+  end
 end
