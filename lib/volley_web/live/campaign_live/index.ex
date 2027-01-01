@@ -2,7 +2,7 @@ defmodule VolleyWeb.CampaignLive.Index do
   use VolleyWeb, :live_view
   alias Volley.Campaigns
 
-  @tabs [{"all", "All"}, {"running", "Sending"}, {"scheduled", "Scheduled"}, {"draft", "Drafts"}, {"completed", "Completed"}]
+  @tabs [{"all", "All"}, {"running", "Sending"}, {"scheduled", "Scheduled"}, {"draft", "Drafts"}, {"completed", "Completed"}, {"cancelled", "Cancelled"}]
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "campaigns")
@@ -21,7 +21,6 @@ defmodule VolleyWeb.CampaignLive.Index do
 
   defp in_tab?(_, "all"), do: true
   defp in_tab?(%{campaign: c}, "running"), do: c.status in ["running", "paused"]
-  defp in_tab?(%{campaign: c}, "completed"), do: c.status in ["completed", "cancelled"]
   defp in_tab?(%{campaign: c}, tab), do: c.status == tab
 
   def render(assigns) do

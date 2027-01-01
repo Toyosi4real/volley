@@ -624,4 +624,18 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/contacts?list=999999&status=maybe&q[]=x")
     assert has_element?(view, "tbody tr:nth-child(2)")
   end
+
+  test "a cancelled campaign is not listed as completed", %{conn: conn} do
+    {list, _} = list_with(1)
+    for {name, status} <- [{"Went out", "completed"}, {"Called off", "cancelled"}] do
+      c = campaign(list, %{name: name})
+      Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [status: status])
+    end
+
+    {:ok, _, html} = live(conn, "/campaigns?status=completed")
+    assert html =~ "Went out"
+    refute html =~ "Called off"
+    {:ok, _, html} = live(conn, "/campaigns?status=cancelled")
+    assert html =~ "Called off"
+  end
 end
