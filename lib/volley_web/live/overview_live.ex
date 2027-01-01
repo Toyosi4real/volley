@@ -77,7 +77,7 @@ defmodule VolleyWeb.OverviewLive do
             <div class="legend"><span><i class="sw d-delivered"></i>Delivered</span><span :if={Enum.any?(@daily, &(&1.waiting > 0))}><i class="sw d-sent"></i>Awaiting receipt</span><span><i class="sw d-failed"></i>Failed</span></div>
           </header>
           <div class="chart" :if={@o.sent > 0 or @peak > 1}>
-            <svg viewBox="0 0 720 262" role="img" aria-label="Messages delivered and failed on each of the last 14 days">
+            <svg viewBox="0 0 720 262" aria-hidden="true">
               <g :for={{t, i} <- Enum.with_index(@ticks)}>
                 <line x1="44" x2="712" y1={20 + i * 50} y2={20 + i * 50} class="grid" />
                 <text x="36" y={24 + i * 50} class="axis" text-anchor="end">{short(t)}</text>
@@ -91,6 +91,12 @@ defmodule VolleyWeb.OverviewLive do
                 <text x={70 + i * 47.4} y="243" class="axis" text-anchor="middle">{if rem(i, 2) == 1 or i == 13, do: "#{Calendar.strftime(d.date, "%b")} #{d.date.day}", else: ""}</text>
               </g>
             </svg>
+            <%!-- The same figures for anyone who cannot see the bars or point at them. --%>
+            <table class="sr" id="daily-figures">
+              <caption>Messages on each of the last 14 days</caption>
+              <thead><tr><th scope="col">Day</th><th scope="col">Delivered</th><th scope="col">Awaiting receipt</th><th scope="col">Failed</th></tr></thead>
+              <tbody><tr :for={d <- @daily}><th scope="row">{Calendar.strftime(d.date, "%A, %B")} {d.date.day}</th><td>{num(d.delivered)}</td><td>{num(d.waiting)}</td><td>{num(d.failed)}</td></tr></tbody>
+            </table>
           </div>
           <.empty :if={@o.sent == 0 and @peak <= 1} icon="campaigns" title="Nothing sent yet" body="Once a campaign goes out, each day's deliveries and failures appear here." />
         </section>

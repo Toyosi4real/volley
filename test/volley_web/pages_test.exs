@@ -493,4 +493,10 @@ defmodule VolleyWeb.PagesTest do
     Audience.delete_contact(b.id)
     eventually(fn -> not has_element?(view, ".badge") and not has_element?(view, ".convo-list", "Person2") end)
   end
+
+  test "the overview's chart can be read as a table", %{conn: conn} do
+    finished(2)
+    {:ok, view, _} = live(conn, "/")
+    assert view |> element("#daily-figures tbody tr:last-child") |> render() =~ ~r/<td[^>]*>0<.*<td[^>]*>2<.*<td[^>]*>0</s
+  end
 end
