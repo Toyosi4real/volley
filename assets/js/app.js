@@ -4,6 +4,8 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/volley"
 import topbar from "../vendor/topbar"
 
+let opener = null
+
 const Hooks = {
   // Light or dark, remembered on this device.
   Theme: {
@@ -47,6 +49,22 @@ const Hooks = {
     },
     destroyed() {
       document.removeEventListener("click", this.onClick)
+    },
+  },
+
+  // On a dialog: when the last one closes, the keyboard goes back to what opened
+  // the first, not to the top of the page. One dialog may lead to another.
+  ReturnFocus: {
+    mounted() {
+      const from = document.activeElement
+      if (from && from !== document.body && !from.closest(".modal-wrap")) opener = from
+    },
+    destroyed() {
+      setTimeout(() => {
+        if (document.querySelector(".modal-wrap") || !opener) return
+        if (document.activeElement === document.body && document.contains(opener)) opener.focus()
+        opener = null
+      })
     },
   },
 

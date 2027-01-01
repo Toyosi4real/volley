@@ -72,7 +72,7 @@ defmodule VolleyWeb.CoreComponents do
 
   def modal(assigns) do
     ~H"""
-    <div id={@id} class="modal-wrap" phx-window-keydown={@on_close} phx-key="escape">
+    <div id={@id} class="modal-wrap" phx-hook="ReturnFocus" phx-window-keydown={@on_close} phx-key="escape">
       <div class="modal-shade" phx-click={@on_close}></div>
       <.focus_wrap id={"#{@id}-dialog"} class={["modal", @wide && "wide"]} role="dialog" aria-modal="true" aria-labelledby={"#{@id}-title"}>
         <header>
