@@ -83,7 +83,7 @@ defmodule VolleyWeb.SettingsLive do
           <section class="card pad">
             <h2>Workspace</h2>
             <div class="field-row">
-              <label class="field"><span>Workspace name</span><input type="text" name="s[workspace]" value={@s["workspace"]} maxlength="60" class={@errors["workspace"] && "bad"} /><em :if={@errors["workspace"]}>A name {@errors["workspace"]}.</em></label>
+              <label class="field"><span>Workspace name</span><input type="text" name="s[workspace]" value={@s["workspace"]} maxlength="60" class={@errors["workspace"] && "bad"} aria-invalid={@errors["workspace"] && "true"} /><em :if={@errors["workspace"]}>A name {@errors["workspace"]}.</em></label>
               <label class="field"><span>Sender name shown in previews</span><input type="text" name="s[sender_name]" value={@s["sender_name"]} maxlength="30" placeholder="Your brand" /></label>
             </div>
             <div class="field-row">
@@ -94,7 +94,7 @@ defmodule VolleyWeb.SettingsLive do
               </label>
               <label class="field">
                 <span>Price for one message part (US cents)</span>
-                <input type="text" inputmode="decimal" name="s[price]" value={@s["price"]} class={@errors["price_micros"] && "bad"} />
+                <input type="text" inputmode="decimal" name="s[price]" value={@s["price"]} class={@errors["price_micros"] && "bad"} aria-invalid={@errors["price_micros"] && "true"} />
                 <em :if={@errors["price_micros"]}>Enter a price in cents, such as 0.83.</em>
                 <small>Used for estimates and reports. Your carrier's bill is the real figure.</small>
               </label>
@@ -105,9 +105,9 @@ defmodule VolleyWeb.SettingsLive do
             <h2>Sending hours</h2>
             <p class="lede">Campaigns that respect sending hours only text each person inside this window, in that person's own time zone.</p>
             <div class="field-row three">
-              <label class="field"><span>From</span><input type="time" name="s[quiet_start_t]" value={@s["quiet_start_t"]} class={@errors["quiet_start"] && "bad"} /><em :if={@errors["quiet_start"]}>Choose a start time.</em></label>
-              <label class="field"><span>Until</span><input type="time" name="s[quiet_end_t]" value={@s["quiet_end_t"]} class={@errors["quiet_end"] && "bad"} /><em :if={@errors["quiet_end"]}>{if @errors["quiet_end"] =~ "later", do: "The end must be later than the start.", else: "Choose an end time."}</em></label>
-              <label class="field"><span>Time zone for contacts without one</span><input type="text" name="s[default_timezone]" value={@s["default_timezone"]} list="zones" class={@errors["default_timezone"] && "bad"} /><em :if={@errors["default_timezone"]}>That {@errors["default_timezone"]}.</em></label>
+              <label class="field"><span>From</span><input type="time" name="s[quiet_start_t]" value={@s["quiet_start_t"]} class={@errors["quiet_start"] && "bad"} aria-invalid={@errors["quiet_start"] && "true"} /><em :if={@errors["quiet_start"]}>Choose a start time.</em></label>
+              <label class="field"><span>Until</span><input type="time" name="s[quiet_end_t]" value={@s["quiet_end_t"]} class={@errors["quiet_end"] && "bad"} aria-invalid={@errors["quiet_end"] && "true"} /><em :if={@errors["quiet_end"]}>{if @errors["quiet_end"] =~ "later", do: "The end must be later than the start.", else: "Choose an end time."}</em></label>
+              <label class="field"><span>Time zone for contacts without one</span><input type="text" name="s[default_timezone]" value={@s["default_timezone"]} list="zones" class={@errors["default_timezone"] && "bad"} aria-invalid={@errors["default_timezone"] && "true"} /><em :if={@errors["default_timezone"]}>That {@errors["default_timezone"]}.</em></label>
             </div>
             <.zone_list />
             <p class="hint">US law (TCPA) forbids marketing texts before 8am or after 9pm in the recipient's time. A narrower window leaves room for a wrong time zone.</p>

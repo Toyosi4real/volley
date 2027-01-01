@@ -501,7 +501,7 @@ defmodule VolleyWeb.ContactLive do
     ~H"""
     <label class="field">
       <span>Phone number</span>
-      <input type="tel" name="contact[phone]" value={@form["phone"]} placeholder="(415) 555-0123" required readonly={@fixed_phone} class={@errors["phone"] && "bad"} phx-mounted={!@fixed_phone && JS.focus()} />
+      <input type="tel" name="contact[phone]" value={@form["phone"]} placeholder="(415) 555-0123" required readonly={@fixed_phone} class={@errors["phone"] && "bad"} aria-invalid={@errors["phone"] && "true"} phx-mounted={!@fixed_phone && JS.focus()} />
       <em :if={@errors["phone"]}>That {@errors["phone"]}.</em>
       <small :if={@fixed_phone}>They opted out with this number, so it cannot be changed.</small>
     </label>
@@ -514,7 +514,7 @@ defmodule VolleyWeb.ContactLive do
       <label class="field"><span>Email</span><input type="text" inputmode="email" name="contact[email]" value={@form["email"]} maxlength="200" /></label>
     </div>
     <div class="field-row">
-      <label class="field"><span>Time zone</span><input type="text" name="contact[timezone]" value={@form["timezone"]} list="zones" placeholder={@zone} class={@errors["timezone"] && "bad"} /><em :if={@errors["timezone"]}>That {@errors["timezone"]}, e.g. America/Chicago.</em></label>
+      <label class="field"><span>Time zone</span><input type="text" name="contact[timezone]" value={@form["timezone"]} list="zones" placeholder={@zone} class={@errors["timezone"] && "bad"} aria-invalid={@errors["timezone"] && "true"} /><em :if={@errors["timezone"]}>That {@errors["timezone"]}, e.g. America/Chicago.</em></label>
       <label class="field"><span>Tags, separated by commas</span><input type="text" name="contact[tags]" value={@form["tags"]} placeholder="vip, in-store" /></label>
     </div>
     <.zone_list />

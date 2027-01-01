@@ -638,4 +638,11 @@ defmodule VolleyWeb.PagesTest do
     {:ok, _, html} = live(conn, "/campaigns?status=cancelled")
     assert html =~ "Called off"
   end
+
+  test "a field with a problem is marked as such for a screen reader, and only then", %{conn: conn} do
+    {:ok, view, html} = live(conn, "/campaigns/new")
+    refute html =~ "aria-invalid"
+    view |> element("#composer") |> render_submit(%{"go" => "send"})
+    for field <- ~w(name list_id body), do: assert(has_element?(view, ~s([name="c[#{field}]"][aria-invalid="true"])))
+  end
 end

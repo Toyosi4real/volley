@@ -235,12 +235,12 @@ defmodule VolleyWeb.CampaignLive.New do
             <div class="field-row">
               <label class="field">
                 <span>Campaign name</span>
-                <input type="text" name="c[name]" value={@f["name"]} placeholder="Spring sale announcement" maxlength="120" phx-debounce="300" class={@errors["name"] && "bad"} />
+                <input type="text" name="c[name]" value={@f["name"]} placeholder="Spring sale announcement" maxlength="120" phx-debounce="300" class={@errors["name"] && "bad"} aria-invalid={@errors["name"] && "true"} />
                 <em :if={@errors["name"]}>A name {@errors["name"]}.</em>
               </label>
               <label class="field">
                 <span>Send to</span>
-                <select name="c[list_id]" class={@errors["list_id"] && "bad"}>
+                <select name="c[list_id]" class={@errors["list_id"] && "bad"} aria-invalid={@errors["list_id"] && "true"}>
                   <option value="">Choose a list…</option>
                   <option :for={l <- @lists} value={l.id} selected={to_string(l.id) == @f["list_id"]}>{l.name} ({num(l.subscribed)})</option>
                 </select>
@@ -259,7 +259,7 @@ defmodule VolleyWeb.CampaignLive.New do
             <label class="field">
               <span :if={!@ab}>Message</span>
               <span :if={@ab}><b class="vtag">A</b>Variant A</span>
-              <textarea id="body" name="c[body]" rows="5" placeholder="Hi {{first_name|there}}, …" phx-debounce="150" phx-hook="Body" class={@errors["body"] && "bad"}>{@f["body"]}</textarea>
+              <textarea id="body" name="c[body]" rows="5" placeholder="Hi {{first_name|there}}, …" phx-debounce="150" phx-hook="Body" class={@errors["body"] && "bad"} aria-invalid={@errors["body"] && "true"}>{@f["body"]}</textarea>
               <em :if={@errors["body"]}>The message {@errors["body"]}.</em>
             </label>
             <.message_tools count={@est.count} fields={@fields} target="body" notes={Enum.filter(@notes, &(elem(&1, 4) == "a"))} />
@@ -276,7 +276,7 @@ defmodule VolleyWeb.CampaignLive.New do
             <div :if={@ab} class="ab-setup" id="ab-setup">
               <label class="field">
                 <span><b class="vtag b">B</b>Variant B</span>
-                <textarea id="body-b" name="c[body_b]" rows="5" placeholder="The same offer, said another way…" phx-debounce="150" phx-hook="Body" class={@errors["body_b"] && "bad"}>{@f["body_b"]}</textarea>
+                <textarea id="body-b" name="c[body_b]" rows="5" placeholder="The same offer, said another way…" phx-debounce="150" phx-hook="Body" class={@errors["body_b"] && "bad"} aria-invalid={@errors["body_b"] && "true"}>{@f["body_b"]}</textarea>
                 <em :if={@errors["body_b"]}>Variant B {@errors["body_b"]}.</em>
               </label>
               <.message_tools count={@est_b.count} fields={@fields} target="body-b" notes={Enum.filter(@notes, &(elem(&1, 4) == "b"))} />
@@ -318,7 +318,7 @@ defmodule VolleyWeb.CampaignLive.New do
             </div>
             <label :if={@f["when"] == "later"} class="field narrow">
               <span>Start at ({@settings["default_timezone"]})</span>
-              <input type="datetime-local" name="c[at]" value={@f["at"]} class={@errors["at"] && "bad"} />
+              <input type="datetime-local" name="c[at]" value={@f["at"]} class={@errors["at"] && "bad"} aria-invalid={@errors["at"] && "true"} />
               <em :if={@errors["at"]}>{@errors["at"]}</em>
             </label>
             <div class="field-row">
