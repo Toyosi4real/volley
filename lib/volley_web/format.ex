@@ -92,10 +92,14 @@ defmodule VolleyWeb.Format do
 
     cond do
       s < 60 -> "#{s} s"
-      s < 3600 -> "#{div(s, 60)} min #{rem(s, 60)} s"
-      true -> "#{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+      s < 3600 -> units(div(s, 60), "min", rem(s, 60), "s")
+      true -> units(div(s, 3600), "h", div(rem(s, 3600), 60), "min")
     end
   end
+
+  # "3 min", not "3 min 0 s".
+  defp units(big, unit, 0, _), do: "#{big} #{unit}"
+  defp units(big, unit, small, small_unit), do: "#{big} #{unit} #{small} #{small_unit}"
 
   @doc "A length of time set in minutes, in the largest unit that fits: `45 minutes`, `2 hours`, `1 day`."
   def wait(minutes) when rem(minutes, 1440) == 0, do: counted(div(minutes, 1440), "day", "days")

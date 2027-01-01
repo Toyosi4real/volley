@@ -43,6 +43,9 @@ defmodule VolleyWeb.FormatTest do
     assert Format.ratio(5, 4) == 100.0
     assert Format.duration(~U[2026-01-01 10:00:00Z], ~U[2026-01-01 10:00:42Z]) == "42 s"
     assert Format.duration(~U[2026-01-01 10:00:00Z], ~U[2026-01-01 11:05:00Z]) == "1 h 5 min"
+    assert Format.duration(~U[2026-01-01 10:00:00Z], ~U[2026-01-01 10:03:00Z]) == "3 min"
+    assert Format.duration(~U[2026-01-01 10:00:00Z], ~U[2026-01-01 10:03:05Z]) == "3 min 5 s"
+    assert Format.duration(~U[2026-01-01 10:00:00Z], ~U[2026-01-01 12:00:30Z]) == "2 h"
     assert Format.duration(~U[2026-01-01 10:00:00Z], nil) == "–"
     assert Format.initials(%{first_name: "amara", last_name: "Okafor"}) == "AO"
     assert Format.initials(%{first_name: nil, last_name: ""}) == "#"
