@@ -603,4 +603,25 @@ defmodule VolleyWeb.PagesTest do
       assert has_element?(view, "main#main")
     end
   end
+
+  test "the contacts being looked at are in the address, so they can be returned to", %{conn: conn} do
+    {list, [a, _]} = list_with(2)
+    Audience.opt_out(a, "manual")
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element(".list-item", "Test list") |> render_click()
+    assert_patch(view, "/contacts?list=#{list.id}")
+    view |> element(".toolbar button", "Opted out") |> render_click()
+    assert_patch(view, "/contacts?list=#{list.id}&status=opted_out")
+    view |> element("#contact-search") |> render_change(%{"q" => "person1"})
+    assert_patch(view, "/contacts?list=#{list.id}&q=person1&status=opted_out")
+
+    {:ok, view, _} = live(conn, "/contacts?q=person&status=opted_out&list=#{list.id}")
+    assert has_element?(view, "#c-#{a.id}")
+    assert has_element?(view, "tbody tr:only-child")
+    assert has_element?(view, ~s(#contact-search input[value="person"]))
+
+    # Nonsense, or a list deleted since the bookmark was made, shows everyone.
+    {:ok, view, _} = live(conn, "/contacts?list=999999&status=maybe&q[]=x")
+    assert has_element?(view, "tbody tr:nth-child(2)")
+  end
 end

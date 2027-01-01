@@ -11,8 +11,22 @@ defmodule VolleyWeb.ContactLive do
      socket
      |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, form: %{}, form_lists: [], reload_pending: false, ask_list: nil, ask_scheduled: [])
      |> assign(import: nil, fields: @fields)
-     |> allow_upload(:csv, accept: ~w(.csv .txt), max_entries: 1, max_file_size: 25_000_000, auto_upload: true)
-     |> load()}
+     |> allow_upload(:csv, accept: ~w(.csv .txt), max_entries: 1, max_file_size: 25_000_000, auto_upload: true)}
+  end
+
+  # What is being looked at is in the address, so the back button returns to it and it can be bookmarked.
+  def handle_params(params, _uri, socket) do
+    q = if is_binary(params["q"]), do: params["q"], else: ""
+    status = if params["status"] in ["subscribed", "opted_out"], do: params["status"], else: "all"
+    list_id = with id when is_binary(id) <- params["list"], {n, ""} <- Integer.parse(id), do: n, else: (_ -> nil)
+    {:noreply, socket |> assign(q: q, status: status, list_id: list_id, limit: 50) |> load()}
+  end
+
+  # Typing in the search box replaces the address rather than adding a step back for every pause.
+  defp look(socket, changes, opts \\ []) do
+    now = Map.merge(Map.take(socket.assigns, [:q, :status, :list_id]), Map.new(changes))
+    query = for {key, value} <- [q: now.q, status: now.status, list: now.list_id], value not in ["", "all", nil], do: {key, value}
+    push_patch(socket, [to: ~p"/contacts?#{query}"] ++ opts)
   end
 
   def handle_info(:reload, socket), do: {:noreply, socket |> assign(reload_pending: false) |> load()}
@@ -20,12 +34,12 @@ defmodule VolleyWeb.ContactLive do
 
   # ---- browsing ----
 
-  def handle_event("search", %{"q" => q}, socket), do: {:noreply, socket |> assign(q: q, limit: 50) |> load()}
-  def handle_event("status", %{"s" => s}, socket), do: {:noreply, socket |> assign(status: s, limit: 50) |> load()}
+  def handle_event("search", %{"q" => q}, socket), do: {:noreply, look(socket, [q: q], replace: true)}
+  def handle_event("status", %{"s" => s}, socket), do: {:noreply, look(socket, status: s)}
 
   def handle_event("pick-list", %{"id" => id}, socket) do
     list_id = case Integer.parse(id) do {n, ""} -> n; _ -> nil end
-    {:noreply, socket |> assign(list_id: list_id, limit: 50) |> load()}
+    {:noreply, look(socket, list_id: list_id)}
   end
 
   def handle_event("more", _, socket), do: {:noreply, socket |> assign(limit: socket.assigns.limit + 100) |> load()}
@@ -72,7 +86,7 @@ defmodule VolleyWeb.ContactLive do
 
   def handle_event("new-list", %{"list" => params}, socket) do
     case Audience.create_list(params) do
-      {:ok, list} -> {:noreply, socket |> assign(modal: nil, list_id: list.id) |> put_flash(:info, "List created. Import contacts into it, or add them one by one.") |> load()}
+      {:ok, list} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "List created. Import contacts into it, or add them one by one.") |> look(list_id: list.id)}
       {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
     end
   end
@@ -97,7 +111,7 @@ defmodule VolleyWeb.ContactLive do
 
   def handle_event("delete-list", _, socket) do
     Audience.delete_list(socket.assigns.ask_list)
-    {:noreply, socket |> assign(ask_list: nil, list_id: nil) |> put_flash(:info, "List deleted. Its contacts were kept.") |> load()}
+    {:noreply, socket |> assign(ask_list: nil) |> put_flash(:info, "List deleted. Its contacts were kept.") |> look(list_id: nil)}
   end
 
   def handle_event("opt-out", _, socket) do
