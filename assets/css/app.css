@@ -104,8 +104,8 @@ main:focus { outline: none; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line-2); }
 .card-head.flat { padding: 0; border: 0; }
 .card-head p { color: var(--muted); font-size: 12.5px; }
-.legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--ink-2); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); }
+.legend span { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 7px; }
 .d-sent { background: var(--sent); } .d-delivered { background: var(--delivered); } .d-failed { background: var(--failed); } .d-replied { background: var(--replied); } .d-opted { background: var(--opted); } .d-skipped { background: var(--queued); }
