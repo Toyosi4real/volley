@@ -223,4 +223,15 @@ defmodule Volley.MessagingTest do
     assert Audience.get_contact(c.id).status == "opted_out"
     assert_receive {:sms, %{kind: "auto"}, _}
   end
+
+  test "a receipt that overtakes the carrier's own answer keeps its reason" do
+    Fake.setup(self(), fn %{ref: ref} ->
+      :ok = Messaging.record_status(ref, "failed", "Landline")
+      {:ok, "QUICK"}
+    end)
+
+    {c, _} = sent_campaign(1)
+    assert [{"Landline", 1}] = eventually(fn -> case Repo.one(from m in Message, where: m.campaign_id == ^c.id) do %{carrier_id: "QUICK"} -> Campaigns.failure_reasons(c.id); _ -> nil end end)
+    assert %{failed: 1, cost_micros: 8300} = Campaigns.stats(c.id)
+  end
 end

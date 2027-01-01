@@ -19,8 +19,9 @@ defmodule Volley.Messaging do
     case hand_over(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
       {:ok, carrier_id} ->
         now = now()
-        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, error: nil, updated_at: now])
-        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent"])
+        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, updated_at: now])
+        # A receipt can be quicker than this. If it said the message failed, its reason stays.
+        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent", error: nil])
         changed(m)
         :sent
 
@@ -78,7 +79,7 @@ defmodule Volley.Messaging do
   @doc "A delivery receipt from the carrier. `ref` is the message id."
   def record_status(ref, status, reason) when status in ["delivered", "failed"] do
     now = now()
-    set = if status == "delivered", do: [status: "delivered", delivered_at: now, updated_at: now], else: [status: "failed", error: reason || "The carrier could not deliver it", updated_at: now]
+    set = if status == "delivered", do: [status: "delivered", error: nil, delivered_at: now, updated_at: now], else: [status: "failed", error: reason || "The carrier could not deliver it", updated_at: now]
 
     # A receipt never overturns a final state, and can arrive before our own "sent".
     case Repo.update_all(from(x in Message, where: x.id == ^ref and x.status in ["sending", "sent"], select: x), set: set) do
