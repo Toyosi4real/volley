@@ -261,7 +261,7 @@ defmodule VolleyWeb.CampaignLive.Show do
       <section :if={!@ahead} class="funnel">
         <div class="stage">
           <span>Audience</span><strong>{num(@s.total)}</strong>
-          <small>{if @s.skipped > 0, do: "#{num(@s.skipped)} skipped", else: "everyone on the list"}</small>
+          <small>{case Enum.reject([@s.skipped > 0 && "#{num(@s.skipped)} skipped", @s.cancelled > 0 && "#{num(@s.cancelled)} cancelled"], &(!&1)) do [] -> "everyone on the list"; parts -> Enum.join(parts, ", ") end}</small>
         </div>
         <div class="stage">
           <span><i class="dot d-sent"></i>Sent</span><strong>{num(@s.handed)}</strong>
@@ -412,7 +412,7 @@ defmodule VolleyWeb.CampaignLive.Show do
           <a :if={@s.total > 0} href={~p"/export/campaigns/#{@c.id}"} class="link" download><.icon name="download" />Download report</a>
         </header>
         <nav class="tabs inset" aria-label="Filter recipients">
-          <button :for={{key, label} <- @filters} type="button" phx-click="filter" phx-value-f={key} class={@filter == key && "on"} aria-pressed={to_string(@filter == key)}>{label}<b>{num(filter_count(@s, key))}</b></button>
+          <button :for={{key, label} <- @filters ++ if(@s.cancelled > 0, do: [{"cancelled", "Cancelled"}], else: [])} type="button" phx-click="filter" phx-value-f={key} class={@filter == key && "on"} aria-pressed={to_string(@filter == key)}>{label}<b>{num(filter_count(@s, key))}</b></button>
         </nav>
         <table class="table" :if={@people != []}>
           <thead><tr><th>Contact</th><th>Status</th><th class="wide-col">Message</th><th>Updated</th></tr></thead>
@@ -439,7 +439,8 @@ defmodule VolleyWeb.CampaignLive.Show do
       </section>
 
       <.modal :if={@ask == "cancel"} id="ask" title="Cancel this campaign?" on_close={JS.push("dismiss")}>
-        <p>{counted(@s.queued, "queued message", "queued messages")} will never be sent. The {num(@s.handed)} already sent cannot be recalled. This cannot be undone.</p>
+        <p :if={@c.status == "scheduled"}>It will not start, and nobody on the list is texted. This cannot be undone, but a cancelled campaign can be duplicated.</p>
+        <p :if={@c.status != "scheduled"}>{counted(@s.queued, "queued message", "queued messages")} will never be sent. The {num(@s.handed)} already sent cannot be recalled. This cannot be undone.</p>
         <:footer><button class="btn" phx-click="dismiss">Keep it</button><button class="btn danger solid" phx-click="cancel">Cancel campaign</button></:footer>
       </.modal>
       <.modal :if={@ask == "delete"} id="ask" title="Delete this campaign?" on_close={JS.push("dismiss")}>

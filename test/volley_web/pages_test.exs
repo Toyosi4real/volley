@@ -510,4 +510,24 @@ defmodule VolleyWeb.PagesTest do
     {:ok, _, html} = live(conn, "/")
     assert Regex.scan(~r/>Campaign (\d)</, html, capture: :all_but_first) |> List.flatten() == ~w(1 2 3 4 5)
   end
+
+  test "a cancelled campaign shows who was left out, and cancelling says what it does", %{conn: conn} do
+    {list, _} = list_with(5)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 1}))
+    {:ok, view, _} = live(conn, "/campaigns/#{c.id}")
+    refute has_element?(view, ".tabs button", "Cancelled")
+    assert view |> element("button", "Cancel campaign") |> render_click() =~ "will never be sent"
+    view |> element("#ask button", "Cancel campaign") |> render_click()
+    left = Campaigns.stats(c.id).cancelled
+    assert left > 0
+    assert has_element?(view, ".funnel", "#{left} cancelled")
+    view |> element(".tabs button", "Cancelled") |> render_click()
+    assert view |> render() |> then(&Regex.scan(~r/id="m-\d+"/, &1)) |> length() == left
+
+    {:ok, later} = Campaigns.create(%{name: "Later", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
+    {:ok, view, _} = live(conn, "/campaigns/#{later.id}")
+    html = view |> element("button", "Cancel campaign") |> render_click()
+    assert html =~ "It will not start"
+    refute html =~ "0 queued"
+  end
 end
