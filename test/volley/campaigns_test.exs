@@ -418,4 +418,20 @@ defmodule Volley.CampaignsTest do
     assert %{status: "running", stop_reason: nil} = Campaigns.get(c.id)
     assert Campaigns.stats(c.id).cancelled == 0
   end
+
+  test "trouble with one scheduled campaign holds up neither the others nor the schedule" do
+    {list, _} = list_with(1)
+    at = DateTime.add(DateTime.utc_now(:second), 60)
+    [bad, good] = for n <- ["Bad", "Good"], do: elem(Campaigns.create(%{name: n, body: n, list_id: list.id, scheduled_at: at, quiet_hours: false}), 1)
+    Repo.query!("CREATE TRIGGER trouble BEFORE INSERT ON messages WHEN NEW.body = 'Bad' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END")
+
+    log = ExUnit.CaptureLog.capture_log(fn -> Scheduler.run_due(DateTime.add(at, 1)) end)
+    assert log =~ "starting campaign #{bad.id} failed, and will be tried again"
+    done(good)
+    assert Campaigns.get(bad.id).status == "scheduled"
+
+    # And when the database itself cannot be read, the tick survives it.
+    Repo.query!("ALTER TABLE campaigns RENAME TO elsewhere")
+    assert ExUnit.CaptureLog.capture_log(fn -> assert {:noreply, nil} = Scheduler.handle_info(:tick, nil) end) =~ "looking after running campaigns failed"
+  end
 end

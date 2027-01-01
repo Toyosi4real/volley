@@ -18,10 +18,19 @@ defmodule Volley.Campaigns.Scheduler do
 
   @impl true
   def handle_info(:tick, state) do
-    run_due()
-    watch()
+    guarded("starting scheduled campaigns", &run_due/0)
+    guarded("looking after running campaigns", &watch/0)
     Process.send_after(self(), :tick, 1000)
     {:noreply, state}
+  end
+
+  # Trouble with the database, or with one campaign, is logged and tried again
+  # on the next tick. Dying of it would mark every message in the carrier's
+  # hands as interrupted, and dying of it repeatedly would take Volley down.
+  defp guarded(what, fun) do
+    fun.()
+  rescue
+    error -> Logger.error("#{what} failed, and will be tried again: #{Exception.message(error)}")
   end
 
   @doc "Launches every scheduled campaign whose time has passed."
@@ -30,12 +39,16 @@ defmodule Volley.Campaigns.Scheduler do
 
     # Each is read again when its turn comes: starting the one before can take a while, and it may have been rescheduled.
     for id <- Repo.all(from c in due, select: c.id), c = Repo.one(from c in due, where: c.id == ^id) do
-      case Campaigns.launch(c) do
-        {:ok, _} -> :ok
-        {:error, why} ->
-          Logger.warning("scheduled campaign #{c.id} could not start: #{why}")
-          Campaigns.cancel(c, "It was due to start #{VolleyWeb.Format.at(c.scheduled_at, Settings.get("default_timezone"))}, but could not. #{why}")
-      end
+      guarded("starting campaign #{c.id}", fn ->
+        case Campaigns.launch(c) do
+          {:ok, _} ->
+            :ok
+
+          {:error, why} ->
+            Logger.warning("scheduled campaign #{c.id} could not start: #{why}")
+            Campaigns.cancel(c, "It was due to start #{VolleyWeb.Format.at(c.scheduled_at, Settings.get("default_timezone"))}, but could not. #{why}")
+        end
+      end)
     end
 
     :ok
