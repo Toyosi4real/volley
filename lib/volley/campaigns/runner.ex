@@ -8,8 +8,12 @@ defmodule Volley.Campaigns.Runner do
   otherwise marks it `sending` and hands it to a task that calls the carrier.
   The process holds no state worth saving: the queue is the database, so
   pausing is stopping the process and resuming is starting another.
+
+  One that crashes is started again by the scheduler, which looks every
+  second, and not by its supervisor: a campaign that crashed on every start
+  would use up the supervisor's patience and take all the others with it.
   """
-  use GenServer, restart: :transient
+  use GenServer, restart: :temporary
   import Ecto.Query
   alias Volley.{Repo, Campaign, Contact, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
   alias Volley.Campaigns.AB

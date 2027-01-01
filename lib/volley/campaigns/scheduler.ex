@@ -57,8 +57,7 @@ defmodule Volley.Campaigns.Scheduler do
   @unanswered_after 120
 
   @doc """
-  Keeps running campaigns moving. One whose process died (it is restarted a
-  few times, not for ever) gets a new one, and a message still marked
+  Keeps running campaigns moving. One whose process died gets a new one, and a message still marked
   `sending` long after any carrier would have answered is marked failed:
   whatever was sending it is gone, and one such message would otherwise keep
   its campaign from ever finishing.

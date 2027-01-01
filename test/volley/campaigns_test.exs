@@ -434,4 +434,23 @@ defmodule Volley.CampaignsTest do
     Repo.query!("ALTER TABLE campaigns RENAME TO elsewhere")
     assert ExUnit.CaptureLog.capture_log(fn -> assert {:noreply, nil} = Scheduler.handle_info(:tick, nil) end) =~ "looking after running campaigns failed"
   end
+
+  test "a campaign that keeps crashing does not take the others down with it" do
+    {list, _} = list_with(3)
+    [bad, good] = for _ <- 1..2, do: elem(Campaigns.launch(campaign(list, %{rate_per_second: 1})), 1)
+    pid = fn c -> [{pid, _}] = Registry.lookup(Volley.Campaigns.Registry, c.id); pid end
+    before = pid.(good)
+
+    for _ <- 1..6 do
+      dying = pid.(bad)
+      # Killed between two ticks: in the middle of a query it would take the test's database connection with it.
+      :sys.suspend(dying)
+      Process.exit(dying, :kill)
+      eventually(fn -> not Process.alive?(dying) and not Runner.running?(bad.id) end)
+      Scheduler.watch()
+      assert Runner.running?(bad.id)
+    end
+
+    assert pid.(good) == before
+  end
 end
