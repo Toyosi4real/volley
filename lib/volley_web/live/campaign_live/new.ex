@@ -203,7 +203,7 @@ defmodule VolleyWeb.CampaignLive.New do
     key = fn name -> if v == "b", do: "b-" <> name, else: name end
 
     [
-      raw.encoding == :ucs2 && {:warn, key.("encoding"), "#{Enum.map_join(Enum.take(raw.offenders, 4), " ", &"“#{&1}”")} #{if length(raw.offenders) == 1, do: "is", else: "are"} outside the standard text alphabet, so each part holds 70 characters instead of 160.", if(Segments.simplify(body) != body, do: {"simplify", "Use plain characters"}), v},
+      raw.encoding == :ucs2 && {:warn, key.("encoding"), "#{Enum.join(Enum.take(raw.offenders, 4), "  ")} #{if length(raw.offenders) == 1, do: "is", else: "are"} outside the standard text alphabet, so each part holds 70 characters instead of 160.", if(Segments.simplify(body) != body, do: {"simplify", "Use plain characters"}), v},
       String.trim(body) != "" and not (body =~ ~r/\bstop\b/i) && {:info, key.("stop"), "Marketing texts should tell people how to opt out.", {"add-stop", "Add “Reply STOP to opt out.”"}, v},
       (bare = Template.fields_without_fallback(body)) != [] && {:info, key.("fallback"), "#{Enum.map_join(bare, ", ", &"{{#{&1}}}")} #{if length(bare) == 1, do: "has", else: "have"} no fallback. For a contact missing it, write {{first_name|there}} to say “there” instead of leaving a gap.", nil, v},
       (unknown = Template.fields(body) -- Template.known_fields()) != [] && {:warn, key.("unknown"), "#{Enum.map_join(unknown, ", ", &"{{#{&1}}}")} #{if length(unknown) == 1, do: "is not a field your contacts have, so it", else: "are not fields your contacts have, so they"} will be blank.", nil, v}
