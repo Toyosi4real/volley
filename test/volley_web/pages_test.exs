@@ -530,4 +530,19 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "It will not start"
     refute html =~ "0 queued"
   end
+
+  test "a start time that passes while the confirmation is open is pointed out", %{conn: conn} do
+    Settings.put("default_timezone", "Etc/UTC")
+    {list, _} = list_with(1)
+    {:ok, view, _} = live(conn, "/campaigns/new")
+    form = %{"name" => "Late", "list_id" => to_string(list.id), "body" => "Hi", "when" => "later", "rate_per_second" => "10", "at" => DateTime.utc_now() |> DateTime.add(2, :day) |> Calendar.strftime("%Y-%m-%dT%H:%M")}
+    render_change(view, "change", %{"c" => form})
+    assert view |> element("#composer") |> render_submit(%{"go" => "send"}) =~ "Schedule this campaign?"
+    # as time would
+    render_change(view, "change", %{"c" => %{form | "at" => "2026-01-01T10:00"}})
+    html = render_click(view, "confirm")
+    assert html =~ "That time has already passed."
+    refute html =~ "Schedule this campaign?"
+    assert Campaigns.list() == []
+  end
 end

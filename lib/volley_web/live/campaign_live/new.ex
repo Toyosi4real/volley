@@ -162,6 +162,8 @@ defmodule VolleyWeb.CampaignLive.New do
 
       {:error, cs} ->
         errs = Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
+        # The confirmation was left open until the chosen time had gone by.
+        errs = if errs["scheduled_at"], do: Map.put(errs, "at", "That time has already passed."), else: errs
         {:noreply, assign(socket, errors: errs, confirm: false, tried: true)}
     end
   end
