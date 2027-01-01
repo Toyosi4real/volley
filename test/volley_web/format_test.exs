@@ -67,5 +67,10 @@ defmodule VolleyWeb.FormatTest do
     assert Format.until(~U[2026-12-29 12:01:00Z], now) == "in 1 min"
     assert Format.until(~U[2026-12-29 12:11:30Z], now) == "in 12 min"
     assert Format.until(~U[2026-12-29 15:05:00Z], now) == "in 3 h 5 min"
+    assert Format.until(~U[2026-12-29 12:59:30Z], now) == "in 1 h 0 min"
+    assert Format.about(1) == "about 1 second"
+    assert Format.about(3540) == "about 59 minutes"
+    assert Format.about(3580) == "about 1 hour"
+    assert Format.about(9000) == "about 2.5 hours"
   end
 end

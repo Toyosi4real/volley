@@ -104,9 +104,12 @@ defmodule VolleyWeb.Format do
 
   @doc "Roughly how long something takes, from seconds: `about 50 seconds`, `about 2.5 hours`."
   def about(s) when s < 60, do: "about #{counted(max(s, 1), "second", "seconds")}"
-  def about(s) when s < 3600, do: "about #{counted(ceil(s / 60), "minute", "minutes")}"
+  # Up to 59 minutes: the last minute of the hour is an hour, not "60 minutes".
+  def about(s) when s <= 3540, do: "about #{counted(ceil(s / 60), "minute", "minutes")}"
 
   def about(s) do
+    s = max(s, 3600)
+
     case Float.round(s / 3600, 1) do
       1.0 -> "about 1 hour"
       h -> "about #{if h == trunc(h), do: trunc(h), else: h} hours"
@@ -123,8 +126,8 @@ defmodule VolleyWeb.Format do
     case DateTime.diff(t, now) do
       s when s <= 0 -> "any moment now"
       s when s < 60 -> "in #{s} s"
-      s when s < 3600 -> "in #{div(s + 59, 60)} min"
-      s -> "in #{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+      s when s <= 3540 -> "in #{div(s + 59, 60)} min"
+      s -> then(div(s + 59, 60), &"in #{div(&1, 60)} h #{rem(&1, 60)} min")
     end
   end
 

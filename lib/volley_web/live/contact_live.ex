@@ -390,7 +390,7 @@ defmodule VolleyWeb.ContactLive do
         </form>
 
         <form :if={@import.step == :map} id="import-map" phx-change="map" phx-submit="review" class="form">
-          <p class="hint">{num(length(@import.rows))} rows found. {if Enum.all?(@import.headers, &(&1 == "")), do: "There is no header row, so nobody is left out. Say what each column holds.", else: "Volley guessed the columns from their headers; change any that are wrong."}</p>
+          <p class="hint">{counted(length(@import.rows), "row", "rows")} found. {if Enum.all?(@import.headers, &(&1 == "")), do: "There is no header row, so nobody is left out. Say what each column holds.", else: "Volley guessed the columns from their headers; change any that are wrong."}</p>
           <div class="map-grid">
             <label :for={{field, label} <- @fields} class="field">
               <span>{label}{if field == :phone, do: " (needed)"}</span>
@@ -430,8 +430,8 @@ defmodule VolleyWeb.ContactLive do
 
         <div :if={@import.step == :review} class="review">
           <div class="review-tiles">
-            <div class="ok"><strong>{num(@import.plan.new)}</strong><span>new contacts</span></div>
-            <div><strong>{num(@import.plan.existing)}</strong><span>already contacts</span></div>
+            <div class="ok"><strong>{num(@import.plan.new)}</strong><span>{if @import.plan.new == 1, do: "new contact", else: "new contacts"}</span></div>
+            <div><strong>{num(@import.plan.existing)}</strong><span>{if @import.plan.existing == 1, do: "already a contact", else: "already contacts"}</span></div>
             <div class={@import.plan.duplicate > 0 && "warn"}><strong>{num(@import.plan.duplicate)}</strong><span>repeated in the file</span></div>
             <div class={@import.plan.invalid > 0 && "bad"}><strong>{num(@import.plan.invalid)}</strong><span>cannot be texted</span></div>
           </div>
@@ -459,8 +459,8 @@ defmodule VolleyWeb.ContactLive do
 
         <div :if={@import.step == :done} class="done">
           <div class="done-icon"><.icon name="check" /></div>
-          <h3>{num(@import.result.added)} contacts added</h3>
-          <p>{num(@import.result.updated)} already in your contacts · {num(@import.result.skipped)} rows left out</p>
+          <h3>{counted(@import.result.added, "contact", "contacts")} added</h3>
+          <p>{num(@import.result.updated)} already in your contacts · {counted(@import.result.skipped, "row", "rows")} left out</p>
         </div>
 
         <:footer>
