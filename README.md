@@ -25,7 +25,7 @@ screen updates live as messages go out.
   it will do before saving: how many are new, already known, repeated in the file, or cannot be texted, and why.
 - Numbers are normalised to international form (`(415) 555-0123` and `+1 415 555 0123` are the same person),
   so nobody is imported twice.
-- Time zones are read as people write them (`America/Chicago`, `Pacific Time`, `EST`), and ones that cannot be
+- Time zones are read as people write them (`America/Chicago`, `London`, `Pacific Time`, `EST`), and ones that cannot be
   made out are pointed out before the import, because sending hours depend on them.
 - Lists, tags, search by name, company, tag or number, written any way (`07911 123456` finds `+447911123456`).
 - Opt-outs come along: people a file marks as unsubscribed are opted out here too, and a do-not-text list
@@ -66,7 +66,7 @@ screen updates live as messages go out.
 **Rules it keeps**
 - **Opt-outs are final.** STOP (or STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, OPTOUT, REVOKE, and the French ARRET that Canadian carriers require) unsubscribes the sender at once
   and is answered once. So does a keyword that is repeated or said politely ("STOP STOP", "please stop") and a
-  plain request such as "stop texting me" or "remove me"; "please stop by on Friday" does not. They are skipped by every later campaign, including one already in progress, and
+  plain request such as "stop texting me", "no more texts" or "remove me"; "please stop by on Friday" does not. They are skipped by every later campaign, including one already in progress, and
   cannot be texted from the inbox. START brings them back; HELP (or AIDE) gets an answer. Deleting the contact does not
   undo it: the number is remembered, so importing the same file again brings them back as opted out.
 - **Sending hours.** A campaign can be held to a daily window (9am to 8pm by default) in each recipient's
@@ -193,11 +193,11 @@ and releases them in one transaction, so a crash leaves the test either open or 
 mix test
 ```
 
-172 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
+205 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
 across daylight-saving changes, the token bucket, settings, import, opt-out and opt-in, receipts, retries,
 the rate limit measured against the clock, pause, resume and cancel, recovery after a restart, scheduling,
 A/B tests (group sizes, Fisher's exact test against published values, a clear winner, a tie, too little
-data, asking a person, and a pause, a restart and a cancel in the middle of a test),
+data, asking a person, and a pause, a restart and a cancel in the middle of a test), several writers at once on a real database file,
 CSV downloads, the environment variables, the overview's numbers, the Twilio signature against Twilio's published examples, the Twilio adapter against
 a stand-in server, the webhooks, and every page.
 
