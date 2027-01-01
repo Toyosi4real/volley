@@ -26,7 +26,10 @@ defmodule Volley.Campaigns.Scheduler do
 
   @doc "Launches every scheduled campaign whose time has passed."
   def run_due(now \\ DateTime.utc_now()) do
-    for c <- Repo.all(from c in Campaign, where: c.status == "scheduled" and c.scheduled_at <= ^now) do
+    due = from c in Campaign, where: c.status == "scheduled" and c.scheduled_at <= ^now
+
+    # Each is read again when its turn comes: starting the one before can take a while, and it may have been rescheduled.
+    for id <- Repo.all(from c in due, select: c.id), c = Repo.one(from c in due, where: c.id == ^id) do
       case Campaigns.launch(c) do
         {:ok, _} -> :ok
         {:error, why} ->

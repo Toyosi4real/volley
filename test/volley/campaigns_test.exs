@@ -399,4 +399,22 @@ defmodule Volley.CampaignsTest do
     assert Process.get(:late_edit)
     for _ <- 1..2, do: assert_receive({:sms, %{body: "New words"}, _}, 2000)
   end
+
+  test "a scheduled campaign started by hand just as it falls due is not cancelled by the schedule" do
+    {list, _} = list_with(3)
+    at = DateTime.add(DateTime.utc_now(:second), 60)
+    {:ok, c} = Campaigns.create(%{name: "Sale", body: "Hi", list_id: list.id, scheduled_at: at, quiet_hours: false, rate_per_second: 1})
+    test = self()
+
+    # The click lands after the schedule has read the campaign and before it starts it.
+    :telemetry.attach("click", [:volley, :repo, :query], fn _, _, meta, _ ->
+      if self() == test and meta.source == "contacts" and !Process.put(:clicked, true), do: {:ok, _} = Campaigns.launch(c)
+    end, nil)
+
+    on_exit(fn -> :telemetry.detach("click") end)
+    ExUnit.CaptureLog.capture_log(fn -> Scheduler.run_due(DateTime.add(at, 1)) end)
+    assert Process.get(:clicked)
+    assert %{status: "running", stop_reason: nil} = Campaigns.get(c.id)
+    assert Campaigns.stats(c.id).cancelled == 0
+  end
 end
