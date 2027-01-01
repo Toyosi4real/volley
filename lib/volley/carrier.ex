@@ -7,8 +7,9 @@ defmodule Volley.Carrier do
   `Volley.Messaging.record_status/3` and `Volley.Messaging.receive_inbound/2`.
   """
 
-  # `:opted_out` is a refusal because the person told the carrier itself to stop.
-  @type outcome :: {:ok, carrier_id :: String.t()} | {:error, :transient | :permanent | :opted_out, reason :: String.t()}
+  # `:opted_out` is a refusal because the person told the carrier itself to stop,
+  # `:account` one that is about the account and not the message, such as a wrong password: every other message would get it too.
+  @type outcome :: {:ok, carrier_id :: String.t()} | {:error, :transient | :permanent | :opted_out | :account, reason :: String.t()}
 
   @doc "`ref` is Volley's own message id, echoed back with the delivery receipt."
   @callback send_sms(%{to: String.t(), body: String.t(), ref: integer}) :: outcome

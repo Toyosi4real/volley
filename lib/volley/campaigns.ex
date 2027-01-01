@@ -191,8 +191,18 @@ defmodule Volley.Campaigns do
     end
   end
 
+  @doc "Pauses a running campaign because something is wrong that only a person can put right. Its page says what."
+  def halt(id, reason) do
+    with {:ok, c} <- move(%Campaign{id: id}, ["running"], status: "paused", stop_reason: String.slice(reason, 0, 250)) do
+      Runner.stop(c.id)
+      announce(c.id)
+    end
+
+    :ok
+  end
+
   def resume(%Campaign{} = c) do
-    with {:ok, c} <- move(c, ["paused"], status: "running") do
+    with {:ok, c} <- move(c, ["paused"], status: "running", stop_reason: nil) do
       Runner.start(c.id)
       announce(c.id)
       {:ok, c}

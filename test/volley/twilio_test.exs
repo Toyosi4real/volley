@@ -93,6 +93,13 @@ defmodule Volley.TwilioTest do
       assert {:error, :opted_out, "Attempt to send to unsubscribed recipient (Twilio 21610)"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
     end
 
+    test "a refused login is about the account, not the message" do
+      answer_with(&json(&1, 401, %{"code" => 20003, "message" => "Authenticate"}))
+      assert {:error, :account, "Authenticate (Twilio 20003)"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
+      answer_with(&json(&1, 401, %{}))
+      assert {:error, :account, "Twilio refused the message (401)"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})
+    end
+
     test "rate limits and server errors are worth another try" do
       answer_with(&json(&1, 429, %{"code" => 20429, "message" => "Too many requests"}))
       assert {:error, :transient, "Twilio answered 429"} = Twilio.send_sms(%{to: "+14155550101", body: "Hi", ref: 1})

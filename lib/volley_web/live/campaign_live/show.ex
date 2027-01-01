@@ -235,8 +235,9 @@ defmodule VolleyWeb.CampaignLive.Show do
         <.icon name="clock" />
         <span><strong>{num(elem(@waiting, 0))} {if elem(@waiting, 0) == 1, do: "person is", else: "people are"} outside their sending hours.</strong> Their messages wait until morning where they are; the first window opens {at(elem(@waiting, 1), @zone)}.</span>
       </div>
-      <div :if={@c.stop_reason} class="banner wait" id="stop-reason"><.icon name="alert" /><span><strong>Volley cancelled this campaign.</strong> {@c.stop_reason} Nobody was texted. Duplicate it to try again.</span></div>
-      <div :if={@c.status == "paused"} class="banner wait"><.icon name="pause" /><span><strong>Paused.</strong> {counted(@s.queued, "message is", "messages are")} waiting. Nothing more is sent until you resume.</span></div>
+      <div :if={@c.stop_reason && @c.status == "paused"} class="banner wait" id="stop-reason"><.icon name="alert" /><span><strong>Volley paused this campaign.</strong> {@c.stop_reason} {counted(@s.queued, "message is", "messages are")} waiting. Put it right, then resume: nobody is missed or texted twice.</span></div>
+      <div :if={@c.stop_reason && @c.status == "cancelled" && !@c.started_at} class="banner wait" id="stop-reason"><.icon name="alert" /><span><strong>Volley cancelled this campaign.</strong> {@c.stop_reason} Nobody was texted. Duplicate it to try again.</span></div>
+      <div :if={@c.status == "paused" && !@c.stop_reason} class="banner wait"><.icon name="pause" /><span><strong>Paused.</strong> {counted(@s.queued, "message is", "messages are")} waiting. Nothing more is sent until you resume.</span></div>
 
       <section :if={@ahead} class="funnel ahead" id="ahead" aria-label="What will be sent">
         <div class="stage">

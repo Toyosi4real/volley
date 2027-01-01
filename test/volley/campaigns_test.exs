@@ -453,4 +453,20 @@ defmodule Volley.CampaignsTest do
 
     assert pid.(good) == before
   end
+
+  test "a carrier that refuses the account pauses the campaign instead of failing the whole list" do
+    Fake.setup(self(), fn _ -> {:error, :account, "Authenticate (Twilio 20003)"} end)
+    {list, _} = list_with(5)
+    {:ok, c} = Campaigns.launch(campaign(list, %{rate_per_second: 2}))
+    eventually(fn -> Campaigns.get(c.id).status == "paused" and Campaigns.stats(c.id).queued == 5 end)
+    assert Campaigns.get(c.id).stop_reason == "Fake refused the account: Authenticate (Twilio 20003)"
+
+    # Put right, it carries on with everyone, and the reason is gone.
+    Fake.setup(self())
+    {:ok, c} = Campaigns.set_rate(Campaigns.get(c.id), 100)
+    {:ok, c} = Campaigns.resume(c)
+    assert c.stop_reason == nil
+    done(c)
+    assert %{sent: 5, failed: 0} = Campaigns.stats(c.id)
+  end
 end
