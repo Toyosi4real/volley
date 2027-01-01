@@ -33,4 +33,4 @@ config :phoenix_live_view,
 config :phoenix,
   sort_verified_routes_query_params: true
 
-config :volley, background: false, skip_migrations: true, carrier: Volley.Carrier.Fake, direct_retry_unit_ms: 1, idle_tick_ms: 25
+config :volley, background: false, skip_migrations: true, carrier: Volley.Carrier.Fake, direct_retry_unit_ms: 1, idle_tick_ms: 25, password_rounds: 1_000

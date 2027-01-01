@@ -9,7 +9,9 @@ import Config
 
 config :volley,
   ecto_repos: [Volley.Repo],
-  generators: [timestamp_type: :utc_datetime]
+  generators: [timestamp_type: :utc_datetime],
+  # How much work one password check is. Raising it upgrades each account at its next sign-in.
+  password_rounds: 600_000
 
 # SQLite lets one process write at a time. Taking the write lock when a
 # transaction begins lets others wait their turn for it; taken half way, after

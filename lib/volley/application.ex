@@ -12,6 +12,7 @@ defmodule Volley.Application do
         {DNSCluster, query: Application.get_env(:volley, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: Volley.PubSub},
         {Task.Supervisor, name: Volley.TaskSupervisor},
+        Volley.Accounts.Limiter,
         {Registry, keys: :unique, name: Volley.Campaigns.Registry},
         {DynamicSupervisor, name: Volley.Campaigns.Supervisor, strategy: :one_for_one}
       ] ++ background() ++ [VolleyWeb.Endpoint]
