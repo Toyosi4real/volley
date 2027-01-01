@@ -207,7 +207,7 @@ defmodule Volley.PureTest do
       assert Csv.guess_mapping(["First Name", "Surname", "Mobile", "E-mail", "Company", "Timezone", "Tags"]) ==
                %{first_name: 0, last_name: 1, phone: 2, email: 3, company: 4, timezone: 5, tags: 6}
 
-      assert Csv.guess_mapping(["name", "cell"]) == %{first_name: 0, phone: 1}
+      assert Csv.guess_mapping(["name", "cell"]) == %{full_name: 0, phone: 1}
       assert Csv.guess_mapping(["id", "created"]) == %{}
     end
 
@@ -215,7 +215,7 @@ defmodule Volley.PureTest do
       # "Hotel" contains "tel", "Order number" is a number, "Stage" contains "tag", "Last order" is not a surname
       assert Csv.guess_mapping(["Hotel", "Order number", "Stage", "Last order", "Mobile", "Surname", "Labels"]) == %{phone: 4, last_name: 5, tags: 6}
       # with nothing better on offer, a "number" or "tel" column is still the phone
-      assert Csv.guess_mapping(["Full name", "Contact number"]) == %{first_name: 0, phone: 1}
+      assert Csv.guess_mapping(["Full name", "Contact number"]) == %{full_name: 0, phone: 1}
       assert Csv.guess_mapping(["Tel.", "Account"]) == %{phone: 0, company: 1}
     end
   end

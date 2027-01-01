@@ -2,7 +2,7 @@ defmodule VolleyWeb.ContactLive do
   use VolleyWeb, :live_view
   alias Volley.Audience
 
-  @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags", opt_out: "Opted out"]
+  @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", full_name: "Full name, to be split", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags", opt_out: "Opted out"]
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "audience")

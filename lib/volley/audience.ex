@@ -357,16 +357,37 @@ defmodule Volley.Audience do
   defp attrs(row, mapping) do
     get = fn key -> with i when is_integer(i) <- Map.get(mapping, key), v when is_binary(v) and v != "" <- Enum.at(row, i), do: String.slice(v, 0, 200), else: (_ -> nil) end
 
+    {first, last} = if get.(:first_name) || get.(:last_name), do: {get.(:first_name), get.(:last_name)}, else: split_name(get.(:full_name))
     zone = with z when is_binary(z) <- get.(:timezone), {:ok, name} <- Volley.QuietHours.parse_zone(z), do: name, else: (_ -> nil)
 
     %{
-      first_name: get.(:first_name),
-      last_name: get.(:last_name),
+      first_name: first,
+      last_name: last,
       email: get.(:email),
       company: get.(:company),
       timezone: zone,
       tags: (get.(:tags) || "") |> String.split(~r/[,;|]/, trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
     }
+  end
+
+  # "Dr. Amara Okafor" and "Okafor, Amara" both greet Amara, where the whole
+  # name in the first name's place would read "Hi Amara Okafor".
+  defp split_name(nil), do: {nil, nil}
+
+  defp split_name(name) do
+    some = fn text -> if String.trim(text) != "", do: String.trim(text) end
+
+    case String.split(name, ",", parts: 2) do
+      [last, first] ->
+        if some.(first), do: {some.(first), some.(last)}, else: split_name(last)
+
+      [name] ->
+        case name |> String.replace(~r/^\s*(mr|mrs|ms|miss|mx|dr|prof)\b\.?\s+/i, "") |> String.split(~r/\s+/, trim: true) do
+          [] -> {nil, nil}
+          [only] -> {only, nil}
+          [first | rest] -> {first, Enum.join(rest, " ")}
+        end
+    end
   end
 
   @doc "Carries out a plan from `plan_import/3`, adding everyone valid to `list_id` if given."

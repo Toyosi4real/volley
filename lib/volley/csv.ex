@@ -147,8 +147,9 @@ defmodule Volley.Csv do
     # as the phone before "Order number" is, wherever they sit in the file.
     patterns = [
       phone: [~r/phone|mobile|\bcell|msisdn/i, ~r/\btel|number/i],
-      first_name: [~r/^(first|given|fname|first[ _-]?name)/i, ~r/^(full[ _-]?)?name$/i],
+      first_name: [~r/^(first|given|fname|first[ _-]?name)/i],
       last_name: [~r/last[ _-]?name|surname|family|lname|^last$/i],
+      full_name: [~r/^((full|display|contact|customer|client)[ _-]?)?name$/i],
       email: [~r/e-?mail/i],
       company: [~r/company|organi[sz]ation|business/i, ~r/account/i],
       timezone: [~r/time[ _-]?zone|^tz$/i],

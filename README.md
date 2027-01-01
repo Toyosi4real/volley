@@ -20,7 +20,8 @@ screen updates live as messages go out.
 ## What it does
 
 **Contacts**
-- Import a CSV file or paste rows from a spreadsheet. Volley guesses which column is which, then shows what
+- Import a CSV file or paste rows from a spreadsheet. Volley guesses which column is which, splits
+  a single name column into first and last, then shows what
   it will do before saving: how many are new, already known, repeated in the file, or cannot be texted, and why.
 - Numbers are normalised to international form (`(415) 555-0123` and `+1 415 555 0123` are the same person),
   so nobody is imported twice.

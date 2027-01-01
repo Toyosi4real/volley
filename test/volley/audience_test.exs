@@ -139,9 +139,9 @@ defmodule Volley.AudienceTest do
 
     # The same goes for a header that does not say what its column is.
     {:ok, headers, rows} = Audience.read_csv("Name,WhatsApp\nAmara,4155550101\nLiam,none")
-    assert Audience.guess_mapping(headers, rows) == %{first_name: 0}
+    assert Audience.guess_mapping(headers, rows) == %{full_name: 0}
     {:ok, headers, rows} = Audience.read_csv("Name,WhatsApp\nAmara,4155550101\nLiam,4155550102")
-    assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
+    assert Audience.guess_mapping(headers, rows) == %{full_name: 0, phone: 1}
   end
 
   test "importing someone again adds the file's tags to the ones they have" do
@@ -228,12 +228,25 @@ defmodule Volley.AudienceTest do
     assert %{first_name: 0, phone: 2} = Audience.guess_mapping(headers, rows)
     # With no better column the header is believed.
     {:ok, headers, rows} = Audience.read_csv("name,phone\nAmara,555-0101\n")
-    assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
+    assert Audience.guess_mapping(headers, rows) == %{full_name: 0, phone: 1}
   end
 
   test "an opt-out column with short dates, or that says someone is not subscribed, is understood" do
     marked = fn cell -> Audience.plan_import([{2, ["4155550101", cell]}], %{phone: 0, opt_out: 1}).marked_out end
     for cell <- ["5/12/24", "12-May-24", "05.12.24 10:31", "Not subscribed", "No longer subscribed", "Revoked", "2024-05-12"], do: assert({cell, marked.(cell)} == {cell, 1})
     for cell <- ["", "no", "0", "Subscribed", "Not opted out", "n/a", "never", "Active"], do: assert({cell, marked.(cell)} == {cell, 0})
+  end
+
+  test "one column with the whole name becomes a first name to greet and a last name" do
+    names = ["Amara Okafor", "Okafor, Amara", "Dr. Ana de la Cruz", "Cher", "", "Drew Mist"]
+    rows = for {n, i} <- Enum.with_index(names, 1), do: {i + 1, [n, "415555010#{i}"]}
+    mapping = Audience.guess_mapping(["Name", "Phone"], rows)
+    got = for e <- Audience.plan_import(rows, mapping).entries, do: {e.attrs.first_name, e.attrs.last_name}
+    assert got == [{"Amara", "Okafor"}, {"Amara", "Okafor"}, {"Ana", "de la Cruz"}, {"Cher", nil}, {nil, nil}, {"Drew", "Mist"}]
+
+    # Columns of their own are surer.
+    {:ok, headers, rows} = Audience.read_csv("Name,Given Name,Family Name,Phone\nA. Okafor,Amara,Okafor,4155550101\n")
+    plan = Audience.plan_import(rows, Audience.guess_mapping(headers, rows))
+    assert [%{attrs: %{first_name: "Amara", last_name: "Okafor"}}] = plan.entries
   end
 end
