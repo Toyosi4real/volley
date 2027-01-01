@@ -19,9 +19,14 @@ defmodule Volley.Messaging do
     case hand_over(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
       {:ok, carrier_id} ->
         now = now()
-        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, updated_at: now])
-        # A receipt can be quicker than this. If it said the message failed, its reason stays.
-        Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent", error: nil])
+
+        # Both or neither: one that stopped in between would look sent and in the carrier's hands at once.
+        Repo.transaction(fn ->
+          Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, updated_at: now])
+          # A receipt can be quicker than this. If it said the message failed, its reason stays.
+          Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent", error: nil])
+        end)
+
         changed(m)
         :sent
 

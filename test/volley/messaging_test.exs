@@ -234,4 +234,12 @@ defmodule Volley.MessagingTest do
     assert [{"Landline", 1}] = eventually(fn -> case Repo.one(from m in Message, where: m.campaign_id == ^c.id) do %{carrier_id: "QUICK"} -> Campaigns.failure_reasons(c.id); _ -> nil end end)
     assert %{failed: 1, cost_micros: 8300} = Campaigns.stats(c.id)
   end
+
+  test "the carrier's answer is recorded whole or not at all" do
+    {:ok, c} = Audience.create_contact(%{phone: "4155550151"})
+    m = Repo.insert!(%Message{contact_id: c.id, direction: "outbound", kind: "reply", body: "Hi", status: "sending", attempts: 1})
+    Repo.query!("CREATE TRIGGER trouble BEFORE UPDATE OF status ON messages WHEN NEW.status = 'sent' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END")
+    assert_raise Exqlite.Error, fn -> Messaging.dispatch(m, c.phone, 8300) end
+    assert %{status: "sending", sent_at: nil, carrier_id: nil, cost_micros: 0} = Repo.get(Message, m.id)
+  end
 end
