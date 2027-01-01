@@ -566,4 +566,16 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#ask-opt-out button", "Opt them out") |> render_click()
     assert Audience.get_contact(c.id).status == "opted_out"
   end
+
+  test "deleting a list says which scheduled campaigns it would stop", %{conn: conn} do
+    {list, _} = list_with(1)
+    {:ok, _} = Campaigns.create(%{name: "Spring sale", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
+    campaign(list, %{name: "A draft"})
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element(".list-item", "Test list") |> render_click()
+    html = view |> element("button[phx-click=ask-delete-list]") |> render_click()
+    assert html =~ "Its one contact stays"
+    assert has_element?(view, "#ask-scheduled", "“Spring sale” is scheduled to go to this list and will not start")
+    refute has_element?(view, "#ask-scheduled", "A draft")
+  end
 end

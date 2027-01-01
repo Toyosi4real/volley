@@ -9,7 +9,7 @@ defmodule VolleyWeb.ContactLive do
 
     {:ok,
      socket
-     |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, form: %{}, form_lists: [], reload_pending: false, ask_list: nil)
+     |> assign(page_title: "Contacts", q: "", status: "all", list_id: nil, limit: 50, modal: nil, selected: nil, form_errors: %{}, form: %{}, form_lists: [], reload_pending: false, ask_list: nil, ask_scheduled: [])
      |> assign(import: nil, fields: @fields)
      |> allow_upload(:csv, accept: ~w(.csv .txt), max_entries: 1, max_file_size: 25_000_000, auto_upload: true)
      |> load()}
@@ -92,7 +92,8 @@ defmodule VolleyWeb.ContactLive do
     end
   end
 
-  def handle_event("ask-delete-list", _, socket), do: {:noreply, assign(socket, ask_list: socket.assigns.list_id)}
+  def handle_event("ask-delete-list", _, %{assigns: %{list_id: nil}} = socket), do: {:noreply, socket}
+  def handle_event("ask-delete-list", _, socket), do: {:noreply, assign(socket, ask_list: socket.assigns.list_id, ask_scheduled: Volley.Campaigns.scheduled_for(socket.assigns.list_id))}
 
   def handle_event("delete-list", _, socket) do
     Audience.delete_list(socket.assigns.ask_list)
@@ -334,7 +335,8 @@ defmodule VolleyWeb.ContactLive do
       </.modal>
 
       <.modal :if={@ask_list} id="ask-list" title={"Delete “#{@current && @current.name}”?"} on_close={JS.push("close")}>
-        <p>The list is removed. Its {num((@current && @current.total) || 0)} contacts stay in All contacts, and past campaign reports are kept.</p>
+        <p>The list is removed. {if @current && @current.total == 1, do: "Its one contact stays", else: "Its #{num((@current && @current.total) || 0)} contacts stay"} in All contacts, and past campaign reports are kept.</p>
+        <p :if={@ask_scheduled != []} class="hint strong" id="ask-scheduled">{Enum.map_join(@ask_scheduled, ", ", &"“#{&1}”")} {if length(@ask_scheduled) == 1, do: "is scheduled to go to this list and", else: "are scheduled to go to this list and"} will not start without it.</p>
         <:footer><button class="btn" phx-click="close">Keep it</button><button class="btn danger solid" phx-click="delete-list">Delete list</button></:footer>
       </.modal>
 

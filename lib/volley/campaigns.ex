@@ -12,6 +12,9 @@ defmodule Volley.Campaigns do
     Enum.map(campaigns, &%{campaign: &1, stats: Map.get(stats, &1.id, empty_stats())})
   end
 
+  @doc "Names of the campaigns scheduled to go to a list, soonest first."
+  def scheduled_for(list_id), do: Repo.all(from c in Campaign, where: c.list_id == ^list_id and c.status == "scheduled", order_by: c.scheduled_at, select: c.name)
+
   def change(campaign \\ %Campaign{}, attrs \\ %{}), do: Campaign.changeset(campaign, attrs)
 
   @doc "Saves a campaign as a draft, or as scheduled when `scheduled_at` is in the future."
