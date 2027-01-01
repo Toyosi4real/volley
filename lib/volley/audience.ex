@@ -229,6 +229,7 @@ defmodule Volley.Audience do
     end)
 
     Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
     :ok
   end
 

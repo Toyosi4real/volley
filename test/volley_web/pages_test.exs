@@ -477,4 +477,20 @@ defmodule VolleyWeb.PagesTest do
     assert has_element?(view, ".list-note", "March show")
     assert %{name: "Leads"} = Audience.get_list(list.id)
   end
+
+  test "an open inbox notices a contact opted out, renamed or deleted in another window", %{conn: conn} do
+    {_, [a, b]} = list_with(2)
+    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(c.phone, "Hi")
+    {:ok, view, _} = live(conn, "/inbox/#{a.id}")
+    assert has_element?(view, ".badge", "1")
+
+    {:ok, _} = Audience.update_contact(a, %{"first_name" => "Zora"})
+    Audience.opt_out(a, "manual")
+    eventually(fn -> has_element?(view, ".thread-blocked", "Zora has opted out.") end)
+    refute has_element?(view, "#reply")
+
+    # Gone with their unread reply, which the count in the navigation no longer includes.
+    Audience.delete_contact(b.id)
+    eventually(fn -> not has_element?(view, ".badge") and not has_element?(view, ".convo-list", "Person2") end)
+  end
 end

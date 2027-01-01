@@ -5,7 +5,7 @@ defmodule VolleyWeb.InboxLive do
   @page 40
 
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "inbox")
+    if connected?(socket), do: Enum.each(~w(inbox audience), &Phoenix.PubSub.subscribe(Volley.PubSub, &1))
     {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", reload_pending: false, send_error: nil, ask: false)}
   end
 
