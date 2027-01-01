@@ -645,4 +645,16 @@ defmodule VolleyWeb.PagesTest do
     view |> element("#composer") |> render_submit(%{"go" => "send"})
     for field <- ~w(name list_id body), do: assert(has_element?(view, ~s([name="c[#{field}]"][aria-invalid="true"])))
   end
+
+  test "a list deleted while a campaign for it is written is pointed out, and nothing written is lost", %{conn: conn} do
+    {list, _} = list_with(1)
+    {:ok, view, _} = live(conn, "/campaigns/new?list=#{list.id}")
+    render_change(view, "change", %{"c" => %{"name" => "Sale", "body" => "Hi all", "when" => "now"}})
+    Audience.delete_list(list.id)
+    html = view |> element("#composer") |> render_submit(%{"go" => "draft"})
+    assert html =~ "That list has been deleted. Choose another."
+    assert html =~ "Hi all"
+    refute has_element?(view, "option", "Test list")
+    assert Campaigns.list() == []
+  end
 end

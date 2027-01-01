@@ -164,6 +164,7 @@ defmodule VolleyWeb.CampaignLive.New do
         errs = Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
         # The confirmation was left open until the chosen time had gone by.
         errs = if errs["scheduled_at"], do: Map.put(errs, "at", "That time has already passed."), else: errs
+        socket = if (errs["list_id"] || "") =~ "deleted", do: assign(socket, lists: Audience.lists(), f: %{f | "list_id" => ""}) |> estimate(), else: socket
         {:noreply, assign(socket, errors: errs, confirm: false, tried: true)}
     end
   end
@@ -244,7 +245,11 @@ defmodule VolleyWeb.CampaignLive.New do
                   <option value="">Choose a list…</option>
                   <option :for={l <- @lists} value={l.id} selected={to_string(l.id) == @f["list_id"]}>{l.name} ({num(l.subscribed)})</option>
                 </select>
-                <em :if={@errors["list_id"]}>{if @errors["list_id"] =~ "Nobody", do: @errors["list_id"], else: "Choose a list to send to."}</em>
+                <em :if={@errors["list_id"]}>{cond do
+                  @errors["list_id"] =~ "Nobody" -> @errors["list_id"]
+                  @errors["list_id"] =~ "deleted" -> "That list has been deleted. Choose another."
+                  true -> "Choose a list to send to."
+                end}</em>
               </label>
             </div>
             <p :if={@lists == []} class="hint">You have no lists yet. <.link navigate={~p"/contacts"} class="link">Import contacts</.link> first.</p>

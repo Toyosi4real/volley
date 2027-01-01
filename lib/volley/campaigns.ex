@@ -19,7 +19,7 @@ defmodule Volley.Campaigns do
 
   @doc "Saves a campaign as a draft, or as scheduled when `scheduled_at` is in the future."
   def create(attrs) do
-    with {:ok, c} <- %Campaign{} |> Campaign.changeset(attrs) |> plan_start() |> Repo.insert() do
+    with {:ok, c} <- %Campaign{} |> Campaign.changeset(attrs) |> check_list() |> plan_start() |> Repo.insert() do
       announce(c.id)
       {:ok, c}
     end
@@ -36,7 +36,7 @@ defmodule Volley.Campaigns do
       Repo.transaction(fn ->
         # Held as a draft while it is rewritten, so the schedule cannot start a half-changed one.
         with {:ok, held} <- move(campaign, ["draft", "scheduled"], status: "draft"),
-             {:ok, c} <- held |> Campaign.changeset(attrs) |> plan_start() |> Repo.update() do
+             {:ok, c} <- held |> Campaign.changeset(attrs) |> check_list() |> plan_start() |> Repo.update() do
           c
         else
           :stale -> Repo.rollback("This campaign has already started, so it cannot be changed.")
@@ -48,6 +48,12 @@ defmodule Volley.Campaigns do
       announce(c.id)
       {:ok, c}
     end
+  end
+
+  # A list may be deleted in another window while the campaign for it is being written.
+  defp check_list(changeset) do
+    id = Ecto.Changeset.get_field(changeset, :list_id)
+    if id == nil or Volley.Audience.get_list(id), do: changeset, else: Ecto.Changeset.add_error(changeset, :list_id, "has been deleted")
   end
 
   # Draft or scheduled, by whether it has a start time ahead of it.
