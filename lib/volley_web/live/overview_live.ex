@@ -1,6 +1,6 @@
 defmodule VolleyWeb.OverviewLive do
   use VolleyWeb, :live_view
-  alias Volley.{Stats, Campaigns, Messaging, Audience}
+  alias Volley.{Stats, Campaigns, Messaging}
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Enum.each(~w(campaigns inbox audience), &Phoenix.PubSub.subscribe(Volley.PubSub, &1))
@@ -21,8 +21,7 @@ defmodule VolleyWeb.OverviewLive do
       active: Enum.filter(campaigns, &(&1.campaign.status in ["running", "paused", "scheduled"])),
       recent: campaigns |> Enum.filter(&(&1.campaign.status in ["completed", "cancelled"])) |> Enum.take(5),
       any_campaigns: campaigns != [],
-      conversations: Messaging.conversations(%{limit: 5}),
-      people: Audience.status_counts()
+      conversations: Messaging.conversations(%{limit: 5})
     )
   end
 
@@ -64,7 +63,7 @@ defmodule VolleyWeb.OverviewLive do
         <div class="tile">
           <span class="tile-label"><i class="dot d-opted"></i>Opted out</span>
           <strong>{pct(@o.opted_out, @o.delivered)}</strong>
-          <span class="tile-sub">{num(@o.opted_out)} of {num(@people.all)} contacts</span>
+          <span class="tile-sub">{counted(@o.opted_out, "person", "people")} replied STOP</span>
         </div>
       </section>
 

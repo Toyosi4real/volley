@@ -14,7 +14,9 @@ defmodule Volley.Stats do
             sum(fragment("CASE WHEN ? IS NOT NULL THEN 1 ELSE 0 END", m.replied_at)), sum(m.segments), sum(m.cost_micros)}
       )
 
-    opted = Repo.one(from c in Contact, where: c.status == "opted_out" and c.opted_out_at >= ^since, select: count())
+    # Only people a campaign drove away. A do-not-text list carried over from
+    # another service would otherwise look like a campaign gone badly wrong.
+    opted = Repo.one(from c in Contact, where: c.status == "opted_out" and c.opted_out_at >= ^since and like(c.opt_out_source, "campaign:%"), select: count())
     %{sent: sent, delivered: delivered || 0, failed: failed || 0, replied: replied || 0, segments: segments || 0, cost_micros: cost || 0, opted_out: opted, days: days}
   end
 

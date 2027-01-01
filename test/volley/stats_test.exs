@@ -84,4 +84,13 @@ defmodule Volley.StatsTest do
     assert on.(~U[2026-03-08 05:00:00Z], "America/Havana") == ~D[2026-03-08]
     assert on.(~U[2026-03-08 04:59:59Z], "America/Havana") == ~D[2026-03-07]
   end
+
+  test "the overview's opt-outs are the ones campaigns caused, not a do-not-text list carried over" do
+    {[a | _], _} = sent(1)
+    rows = for i <- 1..20, do: {i, ["41555502#{String.pad_leading(to_string(i), 2, "0")}"]}
+    rows |> Volley.Audience.plan_import(%{phone: 0}, all_opted_out: true) |> Volley.Audience.run_import()
+    assert %{opted_out: 0} = Stats.overview()
+    {:ok, _} = Messaging.receive_inbound(a.phone, "STOP")
+    assert %{opted_out: 1} = Stats.overview()
+  end
 end
