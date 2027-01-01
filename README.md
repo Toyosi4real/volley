@@ -2,7 +2,7 @@
 
 Text-message campaigns for a business: load your contacts, write one message, and Volley sends it to
 everyone on a list at a pace you set, in each person's own daytime, and never to anyone who asked to stop.
-Replies land in a shared inbox.
+Replies land in an inbox. Each business signs up for an account of its own and sees only its own data.
 
 Written in Elixir with Phoenix LiveView. Each running campaign is its own supervised process, and every
 screen updates live as messages go out.
@@ -85,6 +85,12 @@ screen updates live as messages go out.
   counts, and replies sent from the same number.
 - Search by person or by anything said in a conversation.
 
+**Accounts**
+- Sign up with a business name, an email and a password, and you are in: there is no confirmation email.
+- Contacts, lists, campaigns, conversations, opt-outs, settings and every figure belong to one account. So do the live
+  updates, the downloads and the pace and sending hours of each campaign.
+- The account page changes the name or the password, signs out every browser, and deletes the account with everything in it.
+
 ## Run it
 
 You need Elixir 1.17 or newer.
@@ -97,9 +103,10 @@ mix setup
 VOLLEY_DEMO=1 mix phx.server
 ```
 
-Open http://localhost:4000. `VOLLEY_DEMO=1` fills an empty database with a sample outdoor shop: 1,480
-contacts, four lists, a few finished campaigns and one that is sending while you watch. Leave it out to
-start empty.
+Open http://localhost:4000 and press **Try the demo**. `VOLLEY_DEMO=1` adds that button and a demo account behind it
+with a sample outdoor shop: 1,480 contacts, four lists, a few finished campaigns and one that is sending while you
+watch. Everyone who opens the demo on a server shares it. Your own account, made with **Create an account**, starts
+empty and stays separate. Leave `VOLLEY_DEMO` out to run without the demo.
 
 Out of the box there is **no carrier**: a built-in simulator stands in for one. It accepts messages, sends
 delivery receipts a moment later, fails a few the way real networks do, and has a few people write back.
@@ -109,6 +116,29 @@ reserved for fiction.
 In the simulator a message that asks a question draws more replies than one that does not, so an A/B test
 has something to find. With no carrier connected the composer also offers a one-minute wait, which lets you
 watch a whole test from the first message to the winner. The sample data includes one finished test.
+
+### Accounts
+
+**If you used Volley before it had accounts**, nothing is lost. On the first start the database is upgraded and everything
+in it is set aside for the first person who signs up, who takes it over: contacts, lists, campaigns, replies, opt-outs and
+settings. Until then nobody can see it, campaigns that were sending carry on, and replies are still taken in. So sign up
+yourself before you let anyone else reach the server. A database that holds only the sample shop becomes the demo account
+instead, and needs `VOLLEY_DEMO=1` to be seen. The upgrade cannot be undone, so copy the database file first.
+
+**Security.** Passwords need at least 10 characters and are stored only as a salted PBKDF2-HMAC-SHA256 hash with 600,000
+rounds. A browser stays signed in through a random token in a cookie that page scripts cannot read; the database has only
+the token's hash, and it stops working 30 days after it was last used, on signing out, or when the password changes.
+Repeated wrong passwords have to wait longer and longer, counted per email and per address.
+
+**For whoever runs the server**, on the same machine and with the same environment variables:
+
+```bash
+mix volley.account list
+mix volley.account password someone@example.com
+mix volley.account carrier someone@example.com
+```
+
+`password` sets a new password, typed at a prompt, and signs the account out everywhere. `carrier` is explained below.
 
 ### Sending real texts
 
@@ -126,11 +156,17 @@ nobody marked as failed. With only some of the three `TWILIO_` variables set Vol
 start, rather than quietly simulate. Both webhooks reject any request that does not carry a valid Twilio
 signature.
 
+The number is yours and every text on it costs you, so it serves **one account**: the one that took over the data from
+before accounts, or on a new server the first to sign up. Replies to the number go to that account. Everyone else, the demo included, sends
+through the simulator, and their settings page says so. `mix volley.account carrier EMAIL` moves the connection to another
+account. No account can enter carrier details of its own.
+
 ### Other settings
 
 | Variable | What it does |
 | --- | --- |
-| `VOLLEY_USER`, `VOLLEY_PASSWORD` | Puts the whole console behind a browser password prompt |
+| `VOLLEY_DEMO` | `1` adds the demo account and the button that opens it |
+| `VOLLEY_USER`, `VOLLEY_PASSWORD` | Puts a browser password prompt in front of everything, the sign-up page included, so only people who know it can make an account |
 | `VOLLEY_DB` | Path of the SQLite database file (development; in production use `DATABASE_PATH`) |
 | `PORT` | Port to listen on (4000) |
 
@@ -151,8 +187,8 @@ MIX_ENV=prod DATABASE_PATH=/var/lib/volley/volley.db SECRET_KEY_BASE=… PHX_HOS
 | `PHX_HOST` | The domain people open Volley on. The live pages only connect when it matches the address in the browser |
 
 In production Volley redirects plain HTTP to HTTPS, except on `localhost`, so put it behind a proxy that
-terminates TLS and sets `X-Forwarded-Proto`. Set `VOLLEY_USER` and `VOLLEY_PASSWORD` too: without them
-the console is open to anyone who can reach it.
+terminates TLS and sets `X-Forwarded-Proto` and `X-Forwarded-For`. Anyone who can reach the sign-up page can make an
+account. If that should not be everyone, set `VOLLEY_USER` and `VOLLEY_PASSWORD` too.
 
 ## How it is built
 
@@ -166,6 +202,10 @@ lib/volley/
   token_bucket.ex   the rate limit
   keywords.ex       STOP / START / HELP
   ab_test.ex        A/B tests: group sizes, Fisher's exact test, the verdict in words
+  accounts.ex       signing up and in, sessions, the account page's work
+  accounts/         the password hash, the limit on tries, the scope that says whose data is meant
+  repo.ex           the database, which refuses a query that does not say whose rows it wants
+  events.ex         what open pages are told, per account
   audience.ex       contacts, lists, import
   messaging.ex      sending, receipts, replies, opt-outs
   campaigns.ex      campaign lifecycle and reports
@@ -174,13 +214,19 @@ lib/volley/
   campaigns/runner.ex      one process per sending campaign
   campaigns/scheduler.ex   starts scheduled campaigns, recovers after a restart
   carrier/          the carrier interface, the simulator, Twilio
-lib/volley_web/live/       the console: overview, campaigns, contacts, inbox, settings
+lib/volley_web/account_auth.ex   sign-in for pages, downloads and live connections
+lib/volley_web/live/       the console: overview, campaigns, contacts, inbox, settings, account
 ```
 
 The first eight modules are plain functions with no database or process, which is where most of the tests
 are. A runner claims a message by marking it `sending` before the carrier is called, so a crash can never
 lead to a second send; the cost is that a message caught mid-flight is reported as failed even if the
 carrier did take it.
+
+Accounts are kept apart in three places. Functions that look something up take the signed-in account's scope first. Under them, every
+query on a table that holds an account's data must name the account or it raises an error, so a forgotten scope fails a
+test instead of showing someone else's contacts. Under that, triggers in the database refuse a row with no account, and
+one that ties two accounts together. Only the scheduler, and finding whose message a receipt is about, look across accounts.
 
 An A/B test adds no second process. Everyone on the list gets a queued message at launch; the two test
 groups carry their version, and the rest carry none and are passed over by the runner until the test is
@@ -193,12 +239,13 @@ and releases them in one transaction, so a crash leaves the test either open or 
 mix test
 ```
 
-205 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
+290 tests: part counting, phone numbers, templates, CSV, how numbers and times are written, sending hours
 across daylight-saving changes, the token bucket, settings, import, opt-out and opt-in, receipts, retries,
 the rate limit measured against the clock, pause, resume and cancel, recovery after a restart, scheduling,
 A/B tests (group sizes, Fisher's exact test against published values, a clear winner, a tie, too little
 data, asking a person, and a pause, a restart and a cancel in the middle of a test), several writers at once on a real database file,
-CSV downloads, the environment variables, the overview's numbers, the Twilio signature against Twilio's published examples, the Twilio adapter against
+CSV downloads, the environment variables, the overview's numbers, signing up and in, sessions, the limit on tries, two accounts that try to reach each
+other's data on every page and by every id, the upgrade of an older database, the Twilio signature against Twilio's published examples, the Twilio adapter against
 a stand-in server, the webhooks, and every page.
 
 ## Limits
@@ -213,7 +260,11 @@ a stand-in server, the webhooks, and every page.
   check; others are only checked for country code and length.
 - **A person's time zone is whatever was imported**, or the workspace default. It is not worked out from the
   area code.
-- **No user accounts or roles.** The optional password protects the whole console with one login.
+- **One login per account.** There are no roles and no invitations: colleagues share the account's email and password.
+- **No "forgot password" by email**, because Volley sends none, and emails are not checked to be real. Whoever runs the server
+  can set a new password with `mix volley.account password EMAIL`.
+- **One account per server sends real texts.** The others use the simulator, and accounts cannot bring their own Twilio details.
+- **The limit on password tries is kept in memory**, so a restart clears it.
 - **An A/B test compares two versions by replies only.** There are no clicks to count, and no third
   version. With small groups most tests end without a clear winner, and Volley says so rather than pick one.
 - **The wait in an A/B test starts when the last test message has gone.** If some of the test group are
