@@ -94,6 +94,11 @@ defmodule Volley.PureTest do
       assert {:error, "not a valid North American number"} = Phone.normalize("0155550123")
       assert {:error, "not a valid North American number"} = Phone.normalize("4151550123")
       assert {:error, "contains letters or symbols"} = Phone.normalize("+1415+5550123")
+      for raw <- ["(415) 555-0123 x12", "415-555-0123 ext. 5", "+44 20 7946 0958, extension 301"], do: assert({:error, "has an extension" <> _} = Phone.normalize(raw))
+      for raw <- ["415-555-0123 / 415-555-0199", "+1 415 555 0123 ::: +1 415 555 0199", "4155550123; 4155550199", "4155550123 or 4155550199", "4155550123\n4155550199"], do: assert({raw, {:error, "holds more than one number; keep the one to text"}} == {raw, Phone.normalize(raw)})
+      # one number, however it is punctuated
+      assert {:ok, "+14155550123"} = Phone.normalize("415/555-0123")
+      assert {:ok, "+4930123456789"} = Phone.normalize("030/123456789", "DE")
     end
 
     test "other countries: trunk zero dropped, international kept" do

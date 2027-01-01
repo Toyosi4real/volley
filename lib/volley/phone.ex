@@ -64,6 +64,8 @@ defmodule Volley.Phone do
     cond do
       trimmed == "" -> {:error, "empty"}
       String.contains?(trimmed, ["e", "E"]) and trimmed =~ ~r/^\d([.,]\d+)?e\+?\d+$/i -> {:error, "a spreadsheet shortened it and the digits are lost; format the column as text and export it again"}
+      not plain?(cleaned) and trimmed =~ ~r/^[+(\d][\d\s().\-\/]{5,}[\s,;]*(x|ext|extension|poste)\.?\s*\d+$/iu -> {:error, "has an extension, and a phone behind one cannot be texted"}
+      several?(trimmed) -> {:error, "holds more than one number; keep the one to text"}
       not plain?(cleaned) -> {:error, "contains letters or symbols"}
       String.starts_with?(cleaned, "+") -> international(drop(cleaned, 1))
       String.starts_with?(cleaned, "00") -> international(drop(cleaned, 2))
@@ -78,6 +80,12 @@ defmodule Volley.Phone do
   # A dot is left to them: it may be a decimal point.
   defp plain?(<<c, rest::binary>>) when c in ?0..?9 or c in ~c"+-() /", do: plain?(rest)
   defp plain?(rest), do: rest == ""
+
+  # "415-555-0123 / 415-555-0199", or the " ::: " Google Contacts puts between them.
+  defp several?(text) do
+    String.contains?(text, ["/", ",", ";", "|", ":::", "\n", " or ", " and "]) and
+      text |> String.split(~r{[/,;|\n]|:::| or | and }) |> Enum.count(&(&1 |> String.replace(~r/\D/, "") |> byte_size() >= 7)) > 1
+  end
 
   # What copying leaves around a number: invisible marks from address books and
   # web pages, typographic dashes and spaces, a "tel:" link, and the ".0" a
