@@ -556,4 +556,14 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/settings")
     assert has_element?(view, ~s(input[name="s[price]"][value="0.80"]))
   end
+
+  test "marking a contact as opted out, which only they can undo, is asked about first", %{conn: conn} do
+    {_, [c]} = list_with(1)
+    {:ok, view, _} = live(conn, "/contacts")
+    view |> element("#c-#{c.id}") |> render_click()
+    assert view |> element("#contact button", "Mark as opted out") |> render_click() =~ "Only they can undo it"
+    assert Audience.get_contact(c.id).status == "subscribed"
+    view |> element("#ask-opt-out button", "Opt them out") |> render_click()
+    assert Audience.get_contact(c.id).status == "opted_out"
+  end
 end

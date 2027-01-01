@@ -318,6 +318,11 @@ defmodule VolleyWeb.ContactLive do
         <:footer><button class="btn" phx-click="select" phx-value-id={@selected.contact.id}>Keep them</button><button class="btn danger solid" phx-click="delete-contact">Delete contact</button></:footer>
       </.modal>
 
+      <.modal :if={@modal == "opt-out" and @selected} id="ask-opt-out" title={"Opt out #{contact_name(@selected.contact)}?"} on_close={JS.push("close")}>
+        <p>No campaign will text them again, and nobody can reply to them from the inbox. Only they can undo it, by texting START to your number.</p>
+        <:footer><button class="btn" phx-click="select" phx-value-id={@selected.contact.id}>Not now</button><button class="btn danger solid" phx-click="opt-out">Opt them out</button></:footer>
+      </.modal>
+
       <.modal :if={@modal == "list"} id="list" title="New list" sub="A list is the audience of a campaign." on_close={JS.push("close")}>
         <.list_form submit="new-list" form={@form} errors={@form_errors} />
         <:footer><button class="btn" phx-click="close">Cancel</button><button class="btn primary" form="list-form" type="submit">Create list</button></:footer>
@@ -354,7 +359,7 @@ defmodule VolleyWeb.ContactLive do
           <button class="btn danger" phx-click="open" phx-value-modal="delete-contact">Delete</button>
           <span class="grow"></span>
           <.link :if={@selected.contact.last_inbound_at} navigate={~p"/inbox/#{@selected.contact.id}"} class="btn">Open conversation</.link>
-          <button :if={@selected.contact.status == "subscribed"} class="btn" phx-click="opt-out"><.icon name="ban" />Mark as opted out</button>
+          <button :if={@selected.contact.status == "subscribed"} class="btn" phx-click="open" phx-value-modal="opt-out"><.icon name="ban" />Mark as opted out</button>
           <button class="btn primary" phx-click="edit">Edit</button>
         </:footer>
       </.modal>
