@@ -6,13 +6,14 @@ defmodule VolleyWeb.InboxLive do
 
   def mount(_params, _session, socket) do
     if connected?(socket), do: Enum.each(~w(inbox audience), &Phoenix.PubSub.subscribe(Volley.PubSub, &1))
-    {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", reload_pending: false, send_error: nil, ask: false)}
+    {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", drafts: %{}, reload_pending: false, send_error: nil, ask: false)}
   end
 
   def handle_params(params, _uri, socket) do
     contact = with id when is_binary(id) <- params["id"], {n, ""} <- Integer.parse(id), do: Audience.get_contact(n), else: (_ -> nil)
     if contact, do: Messaging.mark_read(contact.id)
-    {:noreply, socket |> assign(contact: contact, draft: "", send_error: nil, ask: false) |> load()}
+    # What was typed to someone is still there after a look at another conversation.
+    {:noreply, socket |> assign(contact: contact, draft: (contact && socket.assigns.drafts[contact.id]) || "", send_error: nil, ask: false) |> load()}
   end
 
   def handle_info(:reload, socket) do
@@ -31,16 +32,22 @@ defmodule VolleyWeb.InboxLive do
   # Someone who asks in words no keyword covers ("take my number out of your system").
   def handle_event("opt-out", _, socket) do
     Audience.opt_out(socket.assigns.contact, "manual")
-    {:noreply, socket |> assign(ask: false, draft: "") |> put_flash(:info, "Marked as opted out. They will not be texted again.") |> load()}
+    {:noreply, socket |> keep_draft("") |> assign(ask: false) |> put_flash(:info, "Marked as opted out. They will not be texted again.") |> load()}
   end
 
-  def handle_event("draft", %{"body" => body}, socket), do: {:noreply, assign(socket, draft: body, send_error: nil)}
+  def handle_event("draft", %{"body" => body}, socket), do: {:noreply, socket |> keep_draft(body) |> assign(send_error: nil)}
 
   def handle_event("send", %{"body" => body}, socket) do
     case Messaging.send_reply(socket.assigns.contact, body) do
-      {:ok, _} -> {:noreply, socket |> assign(draft: "", send_error: nil) |> push_event("clear-reply", %{}) |> load()}
+      {:ok, _} -> {:noreply, socket |> keep_draft("") |> assign(send_error: nil) |> push_event("clear-reply", %{}) |> load()}
       {:error, why} -> {:noreply, assign(socket, send_error: why)}
     end
+  end
+
+  defp keep_draft(%{assigns: %{contact: nil}} = socket, _), do: socket
+
+  defp keep_draft(%{assigns: %{contact: c, drafts: drafts}} = socket, body) do
+    assign(socket, draft: body, drafts: if(String.trim(body) == "", do: Map.delete(drafts, c.id), else: Map.put(drafts, c.id, body)))
   end
 
   defp load(socket) do
@@ -81,7 +88,8 @@ defmodule VolleyWeb.InboxLive do
                 <span class="avatar">{initials(c.contact)}</span>
                 <span class="convo-text">
                   <strong>{contact_name(c.contact)}<i :if={c.contact.unread > 0} class="unread-dot"><span class="sr">unread</span></i></strong>
-                  <small>{if c.last_direction == "outbound", do: "You: "}{c.last}</small>
+                  <small :if={@drafts[c.contact.id] && !(@contact && @contact.id == c.contact.id)}><b class="draft-mark">Draft:</b> {@drafts[c.contact.id]}</small>
+                  <small :if={!(@drafts[c.contact.id] && !(@contact && @contact.id == c.contact.id))}>{if c.last_direction == "outbound", do: "You: "}{c.last}</small>
                 </span>
                 <time>{ago(c.contact.last_inbound_at)}</time>
               </.link>

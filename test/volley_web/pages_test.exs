@@ -578,4 +578,21 @@ defmodule VolleyWeb.PagesTest do
     assert has_element?(view, "#ask-scheduled", "“Spring sale” is scheduled to go to this list and will not start")
     refute has_element?(view, "#ask-scheduled", "A draft")
   end
+
+  test "a half-written reply waits while another conversation is looked at, and never lands in it", %{conn: conn} do
+    {_, [a, b]} = list_with(2)
+    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(c.phone, "Hi")
+    {:ok, view, _} = live(conn, "/inbox/#{a.id}")
+    view |> element("#reply") |> render_change(%{"body" => "Let me check"})
+    view |> element(".convo-list a", "Person2") |> render_click()
+    refute view |> element("#reply-box") |> render() =~ "Let me check"
+    assert has_element?(view, ".convo-list a", "Draft:")
+
+    view |> element(".convo-list a", "Person1") |> render_click()
+    assert view |> element("#reply-box") |> render() =~ "Let me check"
+    view |> element("#reply") |> render_submit(%{"body" => "Let me check"})
+    refute view |> element("#reply-box") |> render() =~ "Let me check"
+    view |> element(".convo-list a", "Person2") |> render_click()
+    refute has_element?(view, ".convo-list a", "Draft:")
+  end
 end
