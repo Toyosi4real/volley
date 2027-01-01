@@ -7,7 +7,7 @@ defmodule VolleyWeb.ExportTest do
   setup do
     Fake.setup(self())
     on_exit(&quiesce/0)
-    Settings.put("default_timezone", "Etc/UTC")
+    Settings.put(scope(), "default_timezone", "Etc/UTC")
     :ok
   end
 
@@ -17,9 +17,9 @@ defmodule VolleyWeb.ExportTest do
   end
 
   test "contacts download as shown, and the file can be imported again", %{conn: conn} do
-    {:ok, list} = Audience.create_list(%{name: "L"})
-    {:ok, a} = Audience.create_contact(%{phone: "4155550101", first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"}, list.id)
-    {:ok, b} = Audience.create_contact(%{phone: "4155550102", first_name: "=HYPERLINK(\"http://x\")"})
+    {:ok, list} = Audience.create_list(scope(), %{name: "L"})
+    {:ok, a} = Audience.create_contact(scope(), %{phone: "4155550101", first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"}, list.id)
+    {:ok, b} = Audience.create_contact(scope(), %{phone: "4155550102", first_name: "=HYPERLINK(\"http://x\")"})
     Audience.opt_out(b, "manual")
 
     conn1 = get(conn, "/export/contacts.csv")
@@ -32,17 +32,17 @@ defmodule VolleyWeb.ExportTest do
     assert [%{"Phone" => "+14155550102"}] = conn |> get("/export/contacts.csv?status=opted_out") |> rows()
     assert [%{"Phone" => "+14155550101"}] = conn |> get("/export/contacts.csv?list=#{list.id}&q=zo") |> rows()
 
-    Audience.delete_contact(a.id)
-    {:ok, headers, rows} = Audience.read_csv(conn1.resp_body)
-    rows |> Audience.plan_import(Audience.guess_mapping(headers, rows)) |> Audience.run_import()
-    assert Audience.get_contact_by_phone("+14155550102").status == "opted_out"
-    assert %{status: "subscribed", first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"} = Audience.get_contact_by_phone("+14155550101")
+    Audience.delete_contact(scope(), a.id)
+    {:ok, headers, rows} = Audience.read_csv(scope(), conn1.resp_body)
+    rows |> then(&Audience.plan_import(scope(), &1, Audience.guess_mapping(scope(), headers, rows))) |> then(&Audience.run_import(scope(), &1))
+    assert Audience.get_contact_by_phone(scope(), "+14155550102").status == "opted_out"
+    assert %{status: "subscribed", first_name: "Zoë", last_name: "O\"Neil, Jr", tags: ["vip", "a b"], timezone: "America/Chicago"} = Audience.get_contact_by_phone(scope(), "+14155550101")
   end
 
   test "a list longer than one page comes out whole and in order", %{conn: conn} do
     now = DateTime.utc_now(:second)
-    contacts = for i <- 1..2500, do: %{phone: "+1415#{5_550_000 + i}", status: "subscribed", tags: [], fields: %{}, unread: 0, inserted_at: now, updated_at: now}
-    contacts |> Enum.chunk_every(500) |> Enum.each(&Volley.Repo.insert_all(Volley.Contact, &1))
+    contacts = for i <- 1..2500, do: %{account_id: scope().account_id, phone: "+1415#{5_550_000 + i}", status: "subscribed", tags: [], fields: %{}, unread: 0, inserted_at: now, updated_at: now}
+    contacts |> Enum.chunk_every(500) |> Enum.each(&Volley.EveryRepo.insert_all(Volley.Contact, &1))
     assert conn |> get("/export/contacts.csv") |> rows() |> Enum.map(& &1["Phone"]) == Enum.map(contacts, & &1.phone)
   end
 
@@ -50,8 +50,8 @@ defmodule VolleyWeb.ExportTest do
     {list, [_, out]} = list_with(2)
     Audience.opt_out(out, "manual")
     {:ok, c} = Campaigns.launch(campaign(list, %{name: "Spring sale & café!"}))
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
-    {:ok, _} = Messaging.receive_inbound("+14155550101", "Yes")
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
+    {:ok, _} = Messaging.receive_inbound(scope(), "+14155550101", "Yes")
 
     conn1 = get(conn, "/export/campaigns/#{c.id}")
     assert [disposition] = get_resp_header(conn1, "content-disposition")

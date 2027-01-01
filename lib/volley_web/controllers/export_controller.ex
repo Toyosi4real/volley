@@ -1,16 +1,16 @@
 defmodule VolleyWeb.ExportController do
-  @moduledoc "CSV downloads. Behind the same sign-in as the console."
+  @moduledoc "CSV downloads. Each account can download only its own."
   use VolleyWeb, :controller
   alias Volley.{Campaigns, Export}
 
   def contacts(conn, params) do
     list_id = with id when is_binary(id) <- params["list"], {n, ""} <- Integer.parse(id), do: n, else: (_ -> nil)
     q = if is_binary(params["q"]), do: params["q"], else: ""
-    send_csv(conn, "contacts", Export.contacts(%{q: q, status: params["status"], list_id: list_id}))
+    send_csv(conn, "contacts", Export.contacts(conn.assigns.current_scope, %{q: q, status: params["status"], list_id: list_id}))
   end
 
   def campaign(conn, %{"id" => id}) do
-    campaign = with {n, ""} <- Integer.parse(id), do: Campaigns.get(n), else: (_ -> nil)
+    campaign = with {n, ""} <- Integer.parse(id), do: Campaigns.get(conn.assigns.current_scope, n), else: (_ -> nil)
 
     if campaign do
       send_csv(conn, campaign.name, Export.campaign(campaign))

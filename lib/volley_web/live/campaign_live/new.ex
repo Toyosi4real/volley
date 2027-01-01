@@ -6,12 +6,13 @@ defmodule VolleyWeb.CampaignLive.New do
   @waits [{"15", "15 minutes"}, {"30", "30 minutes"}, {"60", "1 hour"}, {"120", "2 hours"}, {"240", "4 hours"}, {"720", "12 hours"}, {"1440", "1 day"}]
 
   def mount(params, _session, socket) do
-    lists = Audience.lists()
-    settings = Settings.all()
+    scope = socket.assigns.current_scope
+    lists = Audience.lists(scope)
+    settings = Settings.all(scope)
     list_id = with id when is_binary(id) <- params["list"], true <- Enum.any?(lists, &(to_string(&1.id) == id)), do: id, else: (_ -> "")
 
     # `/campaigns/12/edit` changes a campaign; `/campaigns/new?from=12` starts a new one from its words.
-    source = with id when is_binary(id) <- params["id"] || params["from"], {n, ""} <- Integer.parse(id), do: Campaigns.get(n), else: (_ -> nil)
+    source = with id when is_binary(id) <- params["id"] || params["from"], {n, ""} <- Integer.parse(id), do: Campaigns.get(scope, n), else: (_ -> nil)
     editing = if params["id"], do: source
 
     f = %{"name" => "", "list_id" => list_id, "body" => "", "when" => "now", "at" => default_at(settings["default_timezone"]), "rate_per_second" => "10", "quiet_hours" => "true", "ab" => "false", "body_b" => "", "ab_sample_percent" => "20", "ab_wait_minutes" => "60", "ab_fallback" => "a"}
@@ -80,8 +81,8 @@ defmodule VolleyWeb.CampaignLive.New do
   def handle_event("cancel-confirm", _, socket), do: {:noreply, assign(socket, confirm: false)}
   def handle_event("confirm", _, socket), do: create(socket, if(socket.assigns.f["when"] == "later", do: :schedule, else: :launch))
 
-  defp forecast(%{assigns: %{f: f, settings: settings}}) do
-    Campaigns.forecast(if(f["ab"] == "true", do: [f["body"], f["body_b"]], else: [f["body"]]), String.to_integer(f["list_id"]), settings)
+  defp forecast(%{assigns: %{f: f, settings: settings, current_scope: scope}}) do
+    Campaigns.forecast(scope, if(f["ab"] == "true", do: [f["body"], f["body_b"]], else: [f["body"]]), String.to_integer(f["list_id"]), settings)
   end
 
   # Which of the two message boxes a suggestion is about.
@@ -145,7 +146,7 @@ defmodule VolleyWeb.CampaignLive.New do
 
     editing = socket.assigns.editing
 
-    case if(editing, do: Campaigns.update(editing, attrs(f, socket, mode)), else: Campaigns.create(attrs(f, socket, mode))) do
+    case if(editing, do: Campaigns.update(editing, attrs(f, socket, mode)), else: Campaigns.create(socket.assigns.current_scope, attrs(f, socket, mode))) do
       {:ok, campaign} when mode == :launch ->
         case Campaigns.launch(campaign) do
           {:ok, c} -> {:noreply, socket |> put_flash(:info, if(c.ab_test, do: "The test has started.", else: "Sending has started.")) |> push_navigate(to: ~p"/campaigns/#{c.id}")}
@@ -164,7 +165,7 @@ defmodule VolleyWeb.CampaignLive.New do
         errs = Ecto.Changeset.traverse_errors(cs, fn {msg, _} -> msg end) |> Map.new(fn {k, [m | _]} -> {to_string(k), m} end)
         # The confirmation was left open until the chosen time had gone by.
         errs = if errs["scheduled_at"], do: Map.put(errs, "at", "That time has already passed."), else: errs
-        socket = if (errs["list_id"] || "") =~ "deleted", do: assign(socket, lists: Audience.lists(), f: %{f | "list_id" => ""}) |> estimate(), else: socket
+        socket = if (errs["list_id"] || "") =~ "deleted", do: assign(socket, lists: Audience.lists(socket.assigns.current_scope), f: %{f | "list_id" => ""}) |> estimate(), else: socket
         {:noreply, assign(socket, errors: errs, confirm: false, tried: true)}
     end
   end
@@ -172,11 +173,11 @@ defmodule VolleyWeb.CampaignLive.New do
   defp estimate(socket) do
     f = socket.assigns.f
     list_id = case Integer.parse(f["list_id"] || "") do {id, ""} -> id; _ -> nil end
-    est = Campaigns.estimate(f["body"], list_id, socket.assigns.settings)
+    est = Campaigns.estimate(socket.assigns.current_scope, f["body"], list_id, socket.assigns.settings)
     rate = case Integer.parse(f["rate_per_second"] || "") do {r, ""} when r in 1..100 -> r; _ -> 10 end
 
     ab = f["ab"] == "true"
-    est_b = if ab, do: Campaigns.estimate(f["body_b"], list_id, socket.assigns.settings)
+    est_b = if ab, do: Campaigns.estimate(socket.assigns.current_scope, f["body_b"], list_id, socket.assigns.settings)
     percent = case Integer.parse(f["ab_sample_percent"] || "") do {n, ""} when n in 5..50 -> n; _ -> 20 end
     {each, others} = ABTest.group_sizes(est.counts.subscribed, percent)
 
@@ -216,11 +217,11 @@ defmodule VolleyWeb.CampaignLive.New do
   def render(assigns) do
     {qs, qe} = Settings.quiet_window(assigns.settings)
     # With no carrier connected a one-minute wait is offered, so a test can be watched from start to finish.
-    waits = if Volley.Carrier.simulated?(), do: [{"1", "1 minute, to try it with the simulator"} | @waits], else: @waits
+    waits = if Volley.Carrier.simulated?(assigns.current_scope), do: [{"1", "1 minute, to try it with the simulator"} | @waits], else: @waits
     assigns = assign(assigns, qs: QuietHours.format_minutes(qs), qe: QuietHours.format_minutes(qe), fields: Template.known_fields() -- ["phone", "email"], waits: waits)
 
     ~H"""
-    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head">
         <div>
           <.link :if={!@editing} navigate={~p"/campaigns"} class="crumb"><.icon name="back" />Campaigns</.link>
@@ -393,8 +394,8 @@ defmodule VolleyWeb.CampaignLive.New do
           <div class="total"><dt>{if @ab, do: "Cost, at most", else: "Cost"}</dt><dd>{money(@forecast.cost_micros)}</dd></div>
         </dl>
         <.forecast_notes f={@forecast} />
-        <p :if={Volley.Carrier.simulated?()} class="hint">No carrier is connected, so this is a simulation: nobody receives a text and nothing is charged.</p>
-        <p :if={not Volley.Carrier.simulated?()} class="hint strong">These are real text messages to real people. Once sent they cannot be recalled.</p>
+        <p :if={Volley.Carrier.simulated?(@current_scope)} class="hint">No carrier is connected, so this is a simulation: nobody receives a text and nothing is charged.</p>
+        <p :if={not Volley.Carrier.simulated?(@current_scope)} class="hint strong">These are real text messages to real people. Once sent they cannot be recalled.</p>
         <:footer>
           <button type="button" class="btn" phx-click="cancel-confirm">Keep editing</button>
           <button type="button" class="btn primary" phx-click="confirm" phx-disable-with="Starting…">{cond do

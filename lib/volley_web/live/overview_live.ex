@@ -3,7 +3,7 @@ defmodule VolleyWeb.OverviewLive do
   alias Volley.{Stats, Campaigns, Messaging}
 
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Enum.each(~w(campaigns inbox audience), &Phoenix.PubSub.subscribe(Volley.PubSub, &1))
+    if connected?(socket), do: Volley.Events.subscribe(socket.assigns.current_scope, ~w(campaigns inbox audience))
     {:ok, socket |> assign(page_title: "Overview", reload_pending: false) |> load()}
   end
 
@@ -11,17 +11,18 @@ defmodule VolleyWeb.OverviewLive do
   def handle_info(_, socket), do: {:noreply, VolleyWeb.Nav.soon(socket, 600)}
 
   defp load(socket) do
-    campaigns = Campaigns.list()
-    daily = Stats.daily(14, socket.assigns.zone)
+    scope = socket.assigns.current_scope
+    campaigns = Campaigns.list(scope)
+    daily = Stats.daily(scope, 14, socket.assigns.zone)
 
     assign(socket,
-      o: Stats.overview(30),
+      o: Stats.overview(scope, 30),
       daily: daily,
       peak: daily |> Enum.map(&(&1.delivered + &1.waiting + &1.failed)) |> Enum.max() |> max(1),
       active: Enum.filter(campaigns, &(&1.campaign.status in ["running", "paused", "scheduled"])),
       recent: campaigns |> Enum.filter(&(&1.campaign.status in ["completed", "cancelled"])) |> Enum.sort_by(& &1.campaign.finished_at, {:desc, DateTime}) |> Enum.take(5),
       any_campaigns: campaigns != [],
-      conversations: Messaging.conversations(%{limit: 5})
+      conversations: Messaging.conversations(scope, %{limit: 5})
     )
   end
 
@@ -35,7 +36,7 @@ defmodule VolleyWeb.OverviewLive do
     assigns = assign(assigns, top: top, ticks: ticks)
 
     ~H"""
-    <Layouts.app flash={@flash} active={:overview} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:overview} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head">
         <div>
           <h1>Overview</h1>

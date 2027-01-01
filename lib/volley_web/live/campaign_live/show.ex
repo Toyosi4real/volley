@@ -6,13 +6,15 @@ defmodule VolleyWeb.CampaignLive.Show do
   @filters [{"all", "Everyone"}, {"delivered", "Delivered"}, {"sent", "Awaiting receipt"}, {"queued", "Queued"}, {"replied", "Replied"}, {"failed", "Failed"}, {"skipped", "Skipped"}]
 
   def mount(%{"id" => id}, _session, socket) do
+    scope = socket.assigns.current_scope
+
     case Integer.parse(id) do
       {id, ""} ->
-        case Campaigns.get(id) do
+        case Campaigns.get(scope, id) do
           nil -> {:ok, socket |> put_flash(:error, "That campaign no longer exists.") |> push_navigate(to: ~p"/campaigns")}
           campaign ->
             if connected?(socket) do
-              Phoenix.PubSub.subscribe(Volley.PubSub, "campaigns")
+              Volley.Events.subscribe(scope, "campaigns")
               Process.send_after(self(), :second, 1000)
             end
 
@@ -29,7 +31,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
   def handle_info(:second, socket) do
     Process.send_after(self(), :second, 1000)
-    {:noreply, if(socket.assigns.c && socket.assigns.c.status == "running", do: assign(socket, now: DateTime.utc_now(), pace: Campaigns.throughput(socket.assigns.id), waiting: Campaigns.waiting(socket.assigns.id)), else: socket)}
+    {:noreply, if(socket.assigns.c && socket.assigns.c.status == "running", do: assign(socket, now: DateTime.utc_now(), pace: Campaigns.throughput(socket.assigns.current_scope, socket.assigns.id), waiting: Campaigns.waiting(socket.assigns.current_scope, socket.assigns.id)), else: socket)}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -47,14 +49,14 @@ defmodule VolleyWeb.CampaignLive.Show do
   def handle_event("choose", %{"v" => variant}, socket) do
     socket = assign(socket, ask: nil)
 
-    case AB.choose(Campaigns.get(socket.assigns.id), variant) do
+    case AB.choose(Campaigns.get(socket.assigns.current_scope, socket.assigns.id), variant) do
       {:ok, _} -> {:noreply, socket |> put_flash(:info, "Variant #{String.upcase(variant)} goes to everyone else.") |> load()}
       {:error, why} -> {:noreply, socket |> put_flash(:error, why) |> load()}
     end
   end
 
   def handle_event(action, _, socket) when action in ~w(pause resume cancel launch delete) do
-    c = Campaigns.get(socket.assigns.id)
+    c = Campaigns.get(socket.assigns.current_scope, socket.assigns.id)
 
     result =
       case action do
@@ -76,42 +78,42 @@ defmodule VolleyWeb.CampaignLive.Show do
   end
 
   defp load(socket) do
-    id = socket.assigns.id
+    %{id: id, current_scope: scope} = socket.assigns
 
-    case Campaigns.get(id) do
+    case Campaigns.get(scope, id) do
       nil ->
         assign(socket, c: nil)
 
       c ->
         assign(socket,
           c: c,
-          s: Campaigns.stats(id),
-          reasons: Campaigns.failure_reasons(id),
-          waiting: Campaigns.waiting(id),
-          pace: Campaigns.throughput(id),
-          people: Campaigns.recipients(id, %{status: socket.assigns.filter, limit: socket.assigns.limit}),
+          s: Campaigns.stats(scope, id),
+          reasons: Campaigns.failure_reasons(scope, id),
+          waiting: Campaigns.waiting(scope, id),
+          pace: Campaigns.throughput(scope, id),
+          people: Campaigns.recipients(scope, id, %{status: socket.assigns.filter, limit: socket.assigns.limit}),
           now: DateTime.utc_now(),
-          ahead: c.status in ["draft", "scheduled"] && c.list_id && ahead(c),
-          ab: c.ab_test && ab_view(c)
+          ahead: c.status in ["draft", "scheduled"] && c.list_id && ahead(scope, c),
+          ab: c.ab_test && ab_view(scope, c)
         )
     end
   end
 
   # What a campaign that has not started is going to do.
-  defp ahead(c) do
-    settings = Volley.Settings.all()
+  defp ahead(scope, c) do
+    settings = Volley.Settings.all(scope)
     {from, to} = Volley.Settings.quiet_window(settings)
 
     %{
-      forecast: Campaigns.forecast(if(c.ab_test, do: [c.body, c.body_b], else: [c.body]), c.list_id, settings),
-      opted_out: Volley.Audience.list_counts(c.list_id).opted_out,
+      forecast: Campaigns.forecast(scope, if(c.ab_test, do: [c.body, c.body_b], else: [c.body]), c.list_id, settings),
+      opted_out: Volley.Audience.list_counts(scope, c.list_id).opted_out,
       hours: "#{Volley.QuietHours.format_minutes(from)} to #{Volley.QuietHours.format_minutes(to)}"
     }
   end
 
   # Everything the A/B card shows, worked out from the campaign and its live figures.
-  defp ab_view(c) do
-    figures = AB.figures(c.id)
+  defp ab_view(scope, c) do
+    figures = AB.figures(scope, c.id)
     top = Enum.max([ABTest.rate(figures["a"]), ABTest.rate(figures["b"]), 0.0001])
     open = AB.open?(c)
     stopped = c.status == "cancelled" and open
@@ -127,8 +129,8 @@ defmodule VolleyWeb.CampaignLive.Show do
       phase: c.ab_phase,
       open: open,
       stopped: stopped,
-      held: AB.held(c.id),
-      others: AB.others(c.id),
+      held: AB.held(scope, c.id),
+      others: AB.others(scope, c.id),
       group: figures["a"]["group"] + figures["b"]["group"],
       sent: figures["a"]["sent"] + figures["b"]["sent"],
       can_choose: c.ab_phase in ["waiting", "undecided"] and c.status in ["running", "paused"],
@@ -200,7 +202,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
   def render(%{c: nil} = assigns) do
     ~H"""
-    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <.empty icon="campaigns" title="This campaign was deleted" body="It no longer exists."><.link navigate={~p"/campaigns"} class="btn">Back to campaigns</.link></.empty>
     </Layouts.app>
     """
@@ -208,7 +210,7 @@ defmodule VolleyWeb.CampaignLive.Show do
 
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head">
         <div>
           <.link navigate={~p"/campaigns"} class="crumb"><.icon name="back" />Campaigns</.link>
@@ -363,7 +365,7 @@ defmodule VolleyWeb.CampaignLive.Show do
           <dl class="facts">
             <div><dt>Pace</dt><dd>{@c.rate_per_second} a second</dd></div>
             <div><dt>Sending hours</dt><dd>{if @c.quiet_hours, do: "Respected", else: "Off"}</dd></div>
-            <div><dt>Carrier</dt><dd>{Volley.Carrier.label()}</dd></div>
+            <div><dt>Carrier</dt><dd>{Volley.Carrier.label(@current_scope)}</dd></div>
             <div :if={@ab}><dt>Test group</dt><dd>{@c.ab_sample_percent}% of the list</dd></div>
             <div :if={@ab}><dt>Wait for replies</dt><dd>{wait(@c.ab_wait_minutes)}</dd></div>
             <div :if={@ab}><dt>No clear winner</dt><dd>{if @c.ab_fallback == "ask", do: "Ask me", else: "Send variant A"}</dd></div>
@@ -462,7 +464,7 @@ defmodule VolleyWeb.CampaignLive.Show do
           <div class="bubble in static">{@c.body_b}</div>
           <p class="hint">Each goes to a random {div(@c.ab_sample_percent, 2)}{if rem(@c.ab_sample_percent, 2) == 1, do: ".5"}% of the list. After {wait(@c.ab_wait_minutes)} the one with more replies goes to everyone else.</p>
         </div>
-        <p class="hint">{if Volley.Carrier.simulated?(), do: "No carrier is connected, so this is a simulation: nobody receives a text.", else: "These are real text messages to real people. Once sent they cannot be recalled."}</p>
+        <p class="hint">{if Volley.Carrier.simulated?(@current_scope), do: "No carrier is connected, so this is a simulation: nobody receives a text.", else: "These are real text messages to real people. Once sent they cannot be recalled."}</p>
         <:footer><button class="btn" phx-click="dismiss">Not yet</button><button class="btn primary" phx-click="launch" phx-disable-with="Starting…">Send now</button></:footer>
       </.modal>
     </Layouts.app>

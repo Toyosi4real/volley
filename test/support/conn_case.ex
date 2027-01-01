@@ -33,6 +33,11 @@ defmodule VolleyWeb.ConnCase do
 
   setup tags do
     Volley.DataCase.setup_sandbox(tags)
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+    Volley.Accounts.Limiter.reset()
+    conn = Phoenix.ConnTest.build_conn()
+    {:ok, conn: if(tags[:signed_out], do: conn, else: signed_in(conn, Volley.TestHelpers.scope()))}
   end
+
+  @doc "A browser with a session of its own for the account. Tests are signed in to `scope()` unless tagged `:signed_out`."
+  def signed_in(conn, scope), do: Plug.Test.init_test_session(conn, account_token: Volley.Accounts.create_session(scope.account))
 end

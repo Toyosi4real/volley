@@ -67,6 +67,9 @@ case {env.("VOLLEY_USER"), env.("VOLLEY_PASSWORD")} do
   {user, password} -> config :volley, :basic_auth, username: user, password: password
 end
 
+# Sample data, and a button on the sign-in page that opens it.
+config :volley, demo: env.("VOLLEY_DEMO") in ["1", "true"]
+
 if path = env.("VOLLEY_DB") do
   config :volley, Volley.Repo, database: path
 end

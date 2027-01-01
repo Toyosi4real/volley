@@ -4,7 +4,9 @@ defmodule Volley.Messaging do
   and taking in replies, including the keywords that unsubscribe people.
   """
   import Ecto.Query
-  alias Volley.{Repo, Campaigns, Campaign, Message, Contact, Carrier, Audience, Settings, Keywords, Segments, Phone}
+  import Volley.Accounts.Scope, only: [mine: 1]
+  alias Volley.{Repo, Campaigns, Campaign, Message, Contact, Carrier, Audience, Settings, Keywords, Segments, Phone, Events}
+  alias Volley.Accounts.Scope
 
   @max_attempts 4
 
@@ -16,15 +18,15 @@ defmodule Volley.Messaging do
   growing delay; after #{@max_attempts} tries it is marked failed.
   """
   def dispatch(%Message{} = m, phone, price_micros) do
-    case hand_over(%{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
+    case hand_over(m, %{to: phone, body: m.body, ref: m.id, kind: m.kind}) do
       {:ok, carrier_id} ->
         now = now()
 
         # Both or neither: one that stopped in between would look sent and in the carrier's hands at once.
         Repo.transaction(fn ->
-          Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, updated_at: now])
+          Repo.update_all(from(x in Message, where: x.id == ^m.id), [set: [carrier_id: carrier_id, sent_at: now, cost_micros: m.segments * price_micros, updated_at: now]], mine(m))
           # A receipt can be quicker than this. If it said the message failed, its reason stays.
-          Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "sent", error: nil])
+          Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), [set: [status: "sent", error: nil]], mine(m))
         end)
 
         changed(m)
@@ -38,7 +40,7 @@ defmodule Volley.Messaging do
       # Nothing is wrong with this message, and everyone else on the list would
       # be refused the same way: the campaign waits for someone to put it right.
       {:error, :account, reason} when m.kind == "campaign" ->
-        Campaigns.halt(m.campaign_id, "#{Carrier.label()} refused the account: #{reason}")
+        Campaigns.halt(Scope.of(m), m.campaign_id, "#{Carrier.label(m)} refused the account: #{reason}")
         put_back(m, attempts: max(m.attempts - 1, 0))
         {:halted, reason}
 
@@ -58,11 +60,11 @@ defmodule Volley.Messaging do
   end
 
   defp put_back(m, set) do
-    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "queued", updated_at: now()] ++ set)
+    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), [set: [status: "queued", updated_at: now()] ++ set], mine(m))
     # The campaign may have been cancelled while the carrier was making up
     # its mind; its queue has already been cleared, so this one is too.
     cancelled = from c in Campaign, where: c.status == "cancelled", select: c.id
-    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.campaign_id in subquery(cancelled)), set: [status: "cancelled", error: nil, not_before: nil])
+    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.campaign_id in subquery(cancelled)), [set: [status: "cancelled", error: nil, not_before: nil]], mine(m))
     changed(m)
   end
 
@@ -71,9 +73,21 @@ defmodule Volley.Messaging do
   out, so Volley's should say so too: they are opted out here as well.
   """
   def carrier_opt_out(ref) do
-    contact = Repo.one(from c in Contact, join: m in Message, on: m.contact_id == c.id, where: m.id == ^ref)
-    if contact, do: Audience.opt_out(contact, "carrier")
+    if scope = scope_of(ref) do
+      contact = Repo.one(from(c in Contact, join: m in Message, on: m.contact_id == c.id, where: m.id == ^ref), mine(scope))
+      if contact, do: Audience.opt_out(contact, "carrier")
+    end
+
     :ok
+  end
+
+  @doc """
+  The account a message of ours belongs to, as it was stored, or nil. For a
+  carrier's answer about the message, which arrives with nobody signed in.
+  """
+  def scope_of(ref) do
+    account_id = Repo.one(from(m in Message, where: m.id == ^ref, select: m.account_id), account_id: :any)
+    account_id && Scope.for_id(account_id)
   end
 
   def backoff_seconds(attempt), do: min(60, Integer.pow(2, attempt))
@@ -81,8 +95,8 @@ defmodule Volley.Messaging do
   # An adapter that crashes must not leave the message marked `sending` for
   # ever, which would also keep its campaign from finishing. It is not tried
   # again, because the crash may have come after the carrier took it.
-  defp hand_over(message) do
-    Carrier.send_sms(message)
+  defp hand_over(m, message) do
+    Carrier.send_sms(m, message)
   rescue
     error -> {:error, :permanent, "The carrier connection broke, so this may or may not have been sent: #{Exception.message(error)}"}
   catch
@@ -90,31 +104,35 @@ defmodule Volley.Messaging do
   end
 
   defp fail(m, reason) do
-    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), set: [status: "failed", error: String.slice(reason, 0, 250), updated_at: now()])
+    Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "sending"), [set: [status: "failed", error: String.slice(reason, 0, 250), updated_at: now()]], mine(m))
     changed(m)
     :failed
   end
 
   @doc "A delivery receipt from the carrier. `ref` is the message id."
   def record_status(ref, status, reason) when status in ["delivered", "failed"] do
+    if scope = scope_of(ref), do: record_status(scope, ref, status, reason), else: :ignored
+  end
+
+  defp record_status(scope, ref, status, reason) do
     now = now()
     set = if status == "delivered", do: [status: "delivered", error: nil, delivered_at: now, updated_at: now], else: [status: "failed", error: reason || "The carrier could not deliver it", updated_at: now]
 
     # A receipt never overturns a final state, and can arrive before our own "sent".
-    case Repo.update_all(from(x in Message, where: x.id == ^ref and x.status in ["sending", "sent"], select: x), set: set) do
+    case Repo.update_all(from(x in Message, where: x.id == ^ref and x.status in ["sending", "sent"], select: x), [set: set], mine(scope)) do
       {1, [m]} -> changed(m); :ok
-      _ -> if status == "delivered", do: found_delivered(ref, now), else: :ignored
+      _ -> if status == "delivered", do: found_delivered(scope, ref, now), else: :ignored
     end
   end
 
   # A message marked failed because nobody knew whether it had gone (a restart,
   # a lost connection) never got a `sent_at`. A delivery receipt settles it.
-  defp found_delivered(ref, now) do
+  defp found_delivered(scope, ref, now) do
     q = from x in Message, where: x.id == ^ref and x.status == "failed" and is_nil(x.sent_at), select: x
 
-    case Repo.update_all(q, set: [status: "delivered", error: nil, sent_at: now, delivered_at: now, updated_at: now]) do
+    case Repo.update_all(q, [set: [status: "delivered", error: nil, sent_at: now, delivered_at: now, updated_at: now]], mine(scope)) do
       {1, [m]} ->
-        Repo.update_all(from(x in Message, where: x.id == ^m.id), set: [cost_micros: m.segments * Settings.price_micros()])
+        Repo.update_all(from(x in Message, where: x.id == ^m.id), [set: [cost_micros: m.segments * Settings.price_micros(scope)]], mine(scope))
         changed(m)
         :ok
 
@@ -124,7 +142,7 @@ defmodule Volley.Messaging do
   end
 
   @doc """
-  A text from a person. Unknown senders become contacts. STOP and its
+  A text from a person to one account. Unknown senders become contacts. STOP and its
   relatives unsubscribe, START resubscribes, HELP gets the help text; each of
   those is answered automatically, START only for someone who had opted out.
 
@@ -133,8 +151,8 @@ defmodule Volley.Messaging do
   taken in is returned as it is and nothing happens twice. `:media` is how
   many pictures or files came with it; the conversation mentions them.
   """
-  def receive_inbound(from, body, opts \\ []) when is_binary(body) do
-    settings = Settings.all()
+  def receive_inbound(scope, from, body, opts \\ []) when is_binary(body) do
+    settings = Settings.all(scope)
 
     case Phone.normalize(from, settings["default_country"]) do
       {:ok, phone} ->
@@ -142,8 +160,8 @@ defmodule Volley.Messaging do
         # when the carrier delivers it again, and the opt-out would be lost.
         {:ok, {inbound, after_commit}} =
           Repo.transaction(fn ->
-            known = opts[:id] && Repo.one(from m in Message, where: m.carrier_id == ^opts[:id] and m.kind == "inbound", limit: 1)
-            if known, do: {known, fn -> :ok end}, else: take_in(phone, body, settings, opts)
+            known = opts[:id] && Repo.one(from(m in Message, where: m.carrier_id == ^opts[:id] and m.kind == "inbound", limit: 1), mine(scope))
+            if known, do: {known, fn -> :ok end}, else: take_in(scope, phone, body, settings, opts)
           end)
 
         after_commit.()
@@ -162,28 +180,29 @@ defmodule Volley.Messaging do
   def words(body), do: String.replace(body, ~r/\n?\[[\w ]+ attached, not shown here\]\z/, "")
 
   # Returns the stored reply, and what to do once it is safely stored: answer a keyword and tell the open pages.
-  defp take_in(phone, body, settings, opts) do
-    contact = find_or_create(phone)
+  defp take_in(scope, phone, body, settings, opts) do
+    contact = find_or_create(scope, phone)
     now = now()
     body = String.slice(body, 0, 1600)
 
     source =
       Repo.one(
-        from m in Message,
+        from(m in Message,
           where: m.contact_id == ^contact.id and m.kind == "campaign" and m.status in ["sent", "delivered"] and m.sent_at > ^DateTime.add(now, -7, :day),
           order_by: [desc: m.id],
-          limit: 1
+          limit: 1),
+        mine(scope)
       )
 
     inbound =
-      Repo.insert!(%Message{contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: with_media(body, opts[:media]), segments: Segments.count(body).segments, status: "received", carrier_id: opts[:id]})
+      Repo.insert!(%Message{account_id: scope.account_id, contact_id: contact.id, campaign_id: source && source.campaign_id, direction: "inbound", kind: "inbound", body: with_media(body, opts[:media]), segments: Segments.count(body).segments, status: "received", carrier_id: opts[:id]})
 
     keyword = Keywords.classify(body)
 
     # An opt-out is counted as one, not as a reply as well: a campaign that
     # drives people away should not look like one that gets them talking.
-    if source && is_nil(source.replied_at) && keyword != :stop, do: Repo.update_all(from(m in Message, where: m.id == ^source.id), set: [replied_at: now])
-    Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: [last_inbound_at: now], inc: [unread: 1])
+    if source && is_nil(source.replied_at) && keyword != :stop, do: Repo.update_all(from(m in Message, where: m.id == ^source.id), [set: [replied_at: now]], mine(scope))
+    Repo.update_all(from(c in Contact, where: c.id == ^contact.id), [set: [last_inbound_at: now], inc: [unread: 1]], mine(scope))
 
     answer =
       case keyword do
@@ -199,19 +218,19 @@ defmodule Volley.Messaging do
     {inbound,
      fn ->
        if answer, do: auto_reply(contact, settings[answer], settings)
-       Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:inbound, contact.id})
-       Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+       Events.broadcast(scope, "inbox", {:inbound, contact.id})
+       Events.broadcast(scope, "nav", :unread_changed)
        if source, do: changed(source)
      end}
   end
 
-  defp find_or_create(phone) do
-    case Audience.get_contact_by_phone(phone) do
+  defp find_or_create(scope, phone) do
+    case Audience.get_contact_by_phone(scope, phone) do
       nil ->
-        Repo.insert!(%Contact{phone: phone}, on_conflict: :nothing, conflict_target: :phone)
+        Repo.insert!(%Contact{account_id: scope.account_id, phone: phone}, on_conflict: :nothing, conflict_target: [:account_id, :phone])
         # Someone who opted out and was then deleted is still opted out when they write again.
-        Audience.restore_opt_outs([phone])
-        Audience.get_contact_by_phone(phone)
+        Audience.restore_opt_outs(scope, [phone])
+        Audience.get_contact_by_phone(scope, phone)
 
       contact ->
         contact
@@ -224,29 +243,30 @@ defmodule Volley.Messaging do
   @doc "A reply typed by a person in the inbox. Refused for anyone who has opted out."
   def send_reply(%Contact{} = contact, body) do
     body = String.trim(body)
-    fresh = Audience.get_contact(contact.id)
+    scope = Scope.of(contact)
+    fresh = Audience.get_contact(scope, contact.id)
 
     cond do
       fresh == nil -> {:error, "This contact no longer exists."}
       fresh.status == "opted_out" -> {:error, "This person has opted out, so nothing can be sent to them."}
       body == "" -> {:error, "Write a message first."}
       Segments.count(body).segments > 10 -> {:error, "That message is too long to send as a text."}
-      just_sent?(fresh.id, body) -> {:error, "You sent them exactly that a moment ago. Change it, or wait a few seconds to send it again."}
-      true -> {:ok, send_direct(fresh, body, "reply", Settings.all())}
+      just_sent?(fresh, body) -> {:error, "You sent them exactly that a moment ago. Change it, or wait a few seconds to send it again."}
+      true -> {:ok, send_direct(fresh, body, "reply", Settings.all(scope))}
     end
   end
 
   # A double click, or the same reply open in two windows. A failed one may be sent again at once.
-  defp just_sent?(contact_id, body) do
+  defp just_sent?(contact, body) do
     since = DateTime.add(now(), -10)
-    Repo.exists?(from m in Message, where: m.contact_id == ^contact_id and m.kind == "reply" and m.body == ^body and m.status != "failed" and m.inserted_at > ^since)
+    Repo.exists?(from(m in Message, where: m.contact_id == ^contact.id and m.kind == "reply" and m.body == ^body and m.status != "failed" and m.inserted_at > ^since), mine(contact))
   end
 
   defp send_direct(contact, body, kind, settings) do
-    m = Repo.insert!(%Message{contact_id: contact.id, direction: "outbound", kind: kind, body: body, segments: Segments.count(body).segments, status: "sending", attempts: 1})
+    m = Repo.insert!(%Message{account_id: contact.account_id, contact_id: contact.id, direction: "outbound", kind: kind, body: body, segments: Segments.count(body).segments, status: "sending", attempts: 1})
     price = Settings.price_micros(settings)
     Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> direct_loop(m, contact.phone, price) end)
-    Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:outbound, contact.id})
+    Events.broadcast(contact, "inbox", {:outbound, contact.id})
     m
   end
 
@@ -265,14 +285,14 @@ defmodule Volley.Messaging do
   # opted out since (the confirmation of that opt-out aside), and a contact
   # deleted meanwhile has taken the message with them.
   defp claim_retry(m) do
-    contact = Audience.get_contact(m.contact_id)
+    contact = Audience.get_contact(Scope.of(m), m.contact_id)
 
     if contact && contact.status == "opted_out" && m.kind == "reply" do
-      Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "failed", error: "Not sent: they opted out while this was waiting to go", updated_at: now()])
+      Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), [set: [status: "failed", error: "Not sent: they opted out while this was waiting to go", updated_at: now()]], mine(m))
       changed(m)
       false
     else
-      {n, _} = Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), set: [status: "sending", updated_at: now()], inc: [attempts: 1])
+      {n, _} = Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued"), [set: [status: "sending", updated_at: now()], inc: [attempts: 1]], mine(m))
       n == 1
     end
   end
@@ -281,7 +301,7 @@ defmodule Volley.Messaging do
 
   # ---- inbox ----
 
-  def conversations(opts \\ %{}) do
+  def conversations(scope, opts \\ %{}) do
     q =
       from c in Contact,
         where: not is_nil(c.last_inbound_at),
@@ -291,34 +311,34 @@ defmodule Volley.Messaging do
           last_direction: fragment("(SELECT direction FROM messages m WHERE m.contact_id = ? AND (m.status NOT IN ('queued','skipped','cancelled') OR (m.status = 'queued' AND m.kind <> 'campaign')) ORDER BY m.id DESC LIMIT 1)", c.id)}
 
     q = if Map.get(opts, :unread), do: from(c in q, where: c.unread > 0), else: q
-    q |> matching(opts |> Map.get(:q, "") |> String.trim()) |> Repo.all()
+    q |> matching(scope, opts |> Map.get(:q, "") |> String.trim()) |> Repo.all(mine(scope))
   end
 
-  defp matching(q, ""), do: q
+  defp matching(q, _scope, ""), do: q
 
   # By who they are, or by anything they or the workspace said to each other.
-  defp matching(q, term) do
-    people = Audience.matching_ids(term)
+  defp matching(q, scope, term) do
+    people = Audience.matching_ids(scope, term)
     like = "%" <> String.replace(term, ~r/[%_\\]/, "") <> "%"
-    said = from m in Message, where: m.kind != "campaign" and like(m.body, ^like), select: m.contact_id
+    said = from m in Message, where: m.account_id == ^scope.account_id and m.kind != "campaign" and like(m.body, ^like), select: m.contact_id
     from c in q, where: c.id in subquery(people) or c.id in subquery(said)
   end
 
-  def unread_count, do: Repo.one(from c in Contact, where: c.unread > 0, select: count())
+  def unread_count(scope), do: Repo.one(from(c in Contact, where: c.unread > 0, select: count()), mine(scope))
 
   @doc "Everything said to and by one person. Campaign messages still in the queue are left out; a reply waiting to be tried again is not."
-  def thread(contact_id) do
-    Repo.all(from m in Message, where: m.contact_id == ^contact_id and (m.status not in ["queued", "skipped", "cancelled"] or (m.status == "queued" and m.kind != "campaign")), order_by: [asc: m.id], preload: [:campaign])
+  def thread(scope, contact_id) do
+    Repo.all(from(m in Message, where: m.contact_id == ^contact_id and (m.status not in ["queued", "skipped", "cancelled"] or (m.status == "queued" and m.kind != "campaign")), order_by: [asc: m.id], preload: [:campaign]), mine(scope))
   end
 
-  def mark_read(contact_id) do
-    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact_id and c.unread > 0), set: [unread: 0])
-    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+  def mark_read(scope, contact_id) do
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact_id and c.unread > 0), [set: [unread: 0]], mine(scope))
+    if n > 0, do: Events.broadcast(scope, "nav", :unread_changed)
     :ok
   end
 
-  defp changed(%{campaign_id: nil, contact_id: contact_id}), do: Phoenix.PubSub.broadcast(Volley.PubSub, "inbox", {:status, contact_id})
-  defp changed(%{campaign_id: id}), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:progress, id})
+  defp changed(%{campaign_id: nil, contact_id: contact_id} = m), do: Events.broadcast(m, "inbox", {:status, contact_id})
+  defp changed(%{campaign_id: id} = m), do: Events.broadcast(m, "campaigns", {:progress, id})
 
   defp now, do: DateTime.utc_now(:second)
 end

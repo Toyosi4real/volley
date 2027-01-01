@@ -5,7 +5,7 @@ defmodule VolleyWeb.ContactLive do
   @fields [phone: "Phone number", first_name: "First name", last_name: "Last name", full_name: "Full name, to be split", email: "Email", company: "Company", timezone: "Time zone", tags: "Tags", opt_out: "Opted out"]
 
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "audience")
+    if connected?(socket), do: Volley.Events.subscribe(socket.assigns.current_scope, "audience")
 
     {:ok,
      socket
@@ -48,7 +48,7 @@ defmodule VolleyWeb.ContactLive do
   def handle_event("close", _, socket), do: {:noreply, assign(socket, modal: nil, selected: nil, ask_list: nil, import: nil)}
 
   def handle_event("select", %{"id" => id}, socket) do
-    case Audience.get_contact(String.to_integer(id)) do
+    case Audience.get_contact(socket.assigns.current_scope, String.to_integer(id)) do
       nil -> {:noreply, load(socket)}
       c -> {:noreply, show(socket, c)}
     end
@@ -56,12 +56,12 @@ defmodule VolleyWeb.ContactLive do
 
   def handle_event("add", %{"contact" => params}, socket) do
     list_id = socket.assigns.list_id
-    list = list_id && Audience.get_list(list_id)
+    list = list_id && Audience.get_list(socket.assigns.current_scope, list_id)
 
     if list_id && !list do
       {:noreply, socket |> assign(modal: nil, list_id: nil) |> put_flash(:error, "That list has been deleted, so nobody was added to it.") |> load()}
     else
-      case Audience.add_person(with_tags(params), list_id) do
+      case Audience.add_person(socket.assigns.current_scope, with_tags(params), list_id) do
         {:ok, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} added.") |> load()}
         {:already, c} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "#{contact_name(c)} was already a contact with that number, and is on #{list.name} now.") |> load()}
         {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
@@ -85,7 +85,7 @@ defmodule VolleyWeb.ContactLive do
   end
 
   def handle_event("new-list", %{"list" => params}, socket) do
-    case Audience.create_list(params) do
+    case Audience.create_list(socket.assigns.current_scope, params) do
       {:ok, list} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "List created. Import contacts into it, or add them one by one.") |> look(list_id: list.id)}
       {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
     end
@@ -99,7 +99,7 @@ defmodule VolleyWeb.ContactLive do
   end
 
   def handle_event("save-list", %{"list" => params}, socket) do
-    case Audience.update_list(socket.assigns.list_id, params) do
+    case Audience.update_list(socket.assigns.current_scope, socket.assigns.list_id, params) do
       {:ok, _} -> {:noreply, socket |> assign(modal: nil) |> put_flash(:info, "List saved.") |> load()}
       {:error, :gone} -> {:noreply, socket |> assign(modal: nil, list_id: nil) |> put_flash(:error, "That list has been deleted.") |> load()}
       {:error, cs} -> {:noreply, assign(socket, form_errors: errs(cs), form: params)}
@@ -107,10 +107,10 @@ defmodule VolleyWeb.ContactLive do
   end
 
   def handle_event("ask-delete-list", _, %{assigns: %{list_id: nil}} = socket), do: {:noreply, socket}
-  def handle_event("ask-delete-list", _, socket), do: {:noreply, assign(socket, ask_list: socket.assigns.list_id, ask_scheduled: Volley.Campaigns.scheduled_for(socket.assigns.list_id))}
+  def handle_event("ask-delete-list", _, socket), do: {:noreply, assign(socket, ask_list: socket.assigns.list_id, ask_scheduled: Volley.Campaigns.scheduled_for(socket.assigns.current_scope, socket.assigns.list_id))}
 
   def handle_event("delete-list", _, socket) do
-    Audience.delete_list(socket.assigns.ask_list)
+    Audience.delete_list(socket.assigns.current_scope, socket.assigns.ask_list)
     {:noreply, socket |> assign(ask_list: nil) |> put_flash(:info, "List deleted. Its contacts were kept.") |> look(list_id: nil)}
   end
 
@@ -120,7 +120,7 @@ defmodule VolleyWeb.ContactLive do
   end
 
   def handle_event("delete-contact", _, socket) do
-    Audience.delete_contact(socket.assigns.selected.contact.id)
+    Audience.delete_contact(socket.assigns.current_scope, socket.assigns.selected.contact.id)
     {:noreply, socket |> assign(modal: nil, selected: nil) |> put_flash(:info, "Contact deleted.") |> load()}
   end
 
@@ -141,7 +141,7 @@ defmodule VolleyWeb.ContactLive do
 
     imp = socket.assigns.import
 
-    case data && Audience.read_csv(data) do
+    case data && Audience.read_csv(socket.assigns.current_scope, data) do
       nil ->
         {:noreply, assign(socket, import: %{imp | error: "Choose a file or paste some rows first."})}
 
@@ -149,7 +149,7 @@ defmodule VolleyWeb.ContactLive do
         {:noreply, assign(socket, import: %{imp | error: "That file could not be read: #{why}."})}
 
       {:ok, headers, rows} ->
-        mapping = Audience.guess_mapping(headers, rows)
+        mapping = Audience.guess_mapping(socket.assigns.current_scope, headers, rows)
         {:noreply, assign(socket, import: %{imp | step: :map, headers: headers, rows: rows, mapping: mapping, error: nil})}
     end
   end
@@ -168,7 +168,7 @@ defmodule VolleyWeb.ContactLive do
       not Map.has_key?(imp.mapping, :phone) -> {:noreply, assign(socket, import: %{imp | error: "Say which column holds the phone number."})}
       length(used) != length(Enum.uniq(used)) -> {:noreply, assign(socket, import: %{imp | error: "The same column is used for two fields."})}
       imp.target == "new" and String.trim(imp.new_list) == "" -> {:noreply, assign(socket, import: %{imp | error: "Give the new list a name."})}
-      true -> {:noreply, assign(socket, import: %{imp | step: :review, plan: Audience.plan_import(imp.rows, imp.mapping, all_opted_out: imp.all_out), error: nil})}
+      true -> {:noreply, assign(socket, import: %{imp | step: :review, plan: Audience.plan_import(socket.assigns.current_scope, imp.rows, imp.mapping, all_opted_out: imp.all_out), error: nil})}
     end
   end
 
@@ -183,13 +183,13 @@ defmodule VolleyWeb.ContactLive do
     list =
       case imp.target do
         "none" -> {:ok, nil}
-        "new" -> with {:ok, l} <- Audience.create_list(%{name: imp.new_list}), do: {:ok, l.id}
-        id -> if Audience.get_list(id), do: {:ok, String.to_integer(id)}, else: :gone
+        "new" -> with {:ok, l} <- Audience.create_list(socket.assigns.current_scope, %{name: imp.new_list}), do: {:ok, l.id}
+        id -> if Audience.get_list(socket.assigns.current_scope, id), do: {:ok, String.to_integer(id)}, else: :gone
       end
 
     case list do
       {:ok, list_id} ->
-        result = Audience.run_import(imp.plan, list_id)
+        result = Audience.run_import(socket.assigns.current_scope, imp.plan, list_id)
         {:noreply, socket |> assign(import: %{imp | step: :done, result: result}, list_id: list_id || socket.assigns.list_id) |> load()}
 
       :gone ->
@@ -200,7 +200,7 @@ defmodule VolleyWeb.ContactLive do
     end
   end
 
-  defp show(socket, c), do: assign(socket, selected: %{contact: c, lists: Audience.contact_lists(c.id)}, modal: "contact")
+  defp show(socket, c), do: assign(socket, selected: %{contact: c, lists: Audience.contact_lists(socket.assigns.current_scope, c.id)}, modal: "contact")
 
   defp with_tags(params), do: Map.update(params, "tags", [], fn t -> t |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq() end)
 
@@ -214,11 +214,11 @@ defmodule VolleyWeb.ContactLive do
   defp load(socket) do
     a = socket.assigns
     opts = %{q: a.q, status: a.status, list_id: a.list_id}
-    lists = Audience.lists()
+    lists = Audience.lists(a.current_scope)
     list_id = if a.list_id && Enum.any?(lists, &(&1.id == a.list_id)), do: a.list_id
     opts = %{opts | list_id: list_id}
 
-    assign(socket, list_id: list_id, lists: lists, counts: Audience.status_counts(), contacts: Audience.contacts(Map.put(opts, :limit, a.limit)), total: Audience.count_contacts(opts))
+    assign(socket, list_id: list_id, lists: lists, counts: Audience.status_counts(a.current_scope), contacts: Audience.contacts(a.current_scope, Map.put(opts, :limit, a.limit)), total: Audience.count_contacts(a.current_scope, opts))
   end
 
   defp upload_error(:too_large), do: "That file is larger than 25 MB."
@@ -243,7 +243,7 @@ defmodule VolleyWeb.ContactLive do
     assigns = assign(assigns, current: Enum.find(assigns.lists, &(&1.id == assigns.list_id)))
 
     ~H"""
-    <Layouts.app flash={@flash} active={:contacts} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:contacts} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head">
         <div>
           <h1>Contacts</h1>

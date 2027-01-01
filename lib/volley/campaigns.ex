@@ -1,26 +1,31 @@
 defmodule Volley.Campaigns do
-  @moduledoc "Creating, launching and following campaigns."
+  @moduledoc """
+  Creating, launching and following campaigns. What is found by an id takes a
+  scope; what is given a campaign works within that campaign's account.
+  """
   import Ecto.Query
-  alias Volley.{Repo, Campaign, Message, Contact, Settings, Template, Segments}
+  import Volley.Accounts.Scope, only: [mine: 1]
+  alias Volley.{Repo, Campaign, Message, Contact, Settings, Template, Segments, Events}
+  alias Volley.Accounts.Scope
   alias Volley.Campaigns.{Runner, AB}
 
-  def get(id), do: Campaign |> Repo.get(id) |> Repo.preload(:list)
+  def get(scope, id), do: Campaign |> Repo.get(id, mine(scope)) |> Repo.preload(:list, mine(scope))
 
-  def list do
-    campaigns = Repo.all(from c in Campaign, order_by: [desc: c.id], preload: [:list])
-    stats = all_stats()
+  def list(scope) do
+    campaigns = Repo.all(from(c in Campaign, order_by: [desc: c.id], preload: [:list]), mine(scope))
+    stats = all_stats(scope)
     Enum.map(campaigns, &%{campaign: &1, stats: Map.get(stats, &1.id, empty_stats())})
   end
 
   @doc "Names of the campaigns scheduled to go to a list, soonest first."
-  def scheduled_for(list_id), do: Repo.all(from c in Campaign, where: c.list_id == ^list_id and c.status == "scheduled", order_by: c.scheduled_at, select: c.name)
+  def scheduled_for(scope, list_id), do: Repo.all(from(c in Campaign, where: c.list_id == ^list_id and c.status == "scheduled", order_by: c.scheduled_at, select: c.name), mine(scope))
 
   def change(campaign \\ %Campaign{}, attrs \\ %{}), do: Campaign.changeset(campaign, attrs)
 
   @doc "Saves a campaign as a draft, or as scheduled when `scheduled_at` is in the future."
-  def create(attrs) do
-    with {:ok, c} <- %Campaign{} |> Campaign.changeset(attrs) |> check_list() |> plan_start() |> Repo.insert() do
-      announce(c.id)
+  def create(scope, attrs) do
+    with {:ok, c} <- %Campaign{account_id: scope.account_id} |> Campaign.changeset(attrs) |> check_list() |> plan_start() |> Repo.insert() do
+      announce(c)
       {:ok, c}
     end
   end
@@ -45,15 +50,16 @@ defmodule Volley.Campaigns do
       end)
 
     with {:ok, c} <- result do
-      announce(c.id)
+      announce(c)
       {:ok, c}
     end
   end
 
-  # A list may be deleted in another window while the campaign for it is being written.
+  # A list may be deleted in another window while the campaign for it is being written,
+  # and the id comes from a form: one that is another account's does not exist either.
   defp check_list(changeset) do
     id = Ecto.Changeset.get_field(changeset, :list_id)
-    if id == nil or Volley.Audience.get_list(id), do: changeset, else: Ecto.Changeset.add_error(changeset, :list_id, "has been deleted")
+    if id == nil or Volley.Audience.get_list(Scope.of(changeset.data), id), do: changeset, else: Ecto.Changeset.add_error(changeset, :list_id, "has been deleted")
   end
 
   # Draft or scheduled, by whether it has a start time ahead of it.
@@ -72,14 +78,14 @@ defmodule Volley.Campaigns do
   def delete(%Campaign{} = c) do
     result =
       Repo.transaction(fn ->
-        Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.kind != "campaign"), set: [campaign_id: nil])
-        Repo.delete_all(from x in Campaign, where: x.id == ^c.id and x.status not in ["running", "paused"])
-        if Repo.exists?(from x in Campaign, where: x.id == ^c.id), do: Repo.rollback(:busy)
+        Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.kind != "campaign"), [set: [campaign_id: nil]], mine(c))
+        Repo.delete_all(from(x in Campaign, where: x.id == ^c.id and x.status not in ["running", "paused"]), mine(c))
+        if Repo.exists?(from(x in Campaign, where: x.id == ^c.id), mine(c)), do: Repo.rollback(:busy)
       end)
 
     case result do
       {:ok, _} ->
-        announce(c.id)
+        announce(c)
         :ok
 
       # Pausing is not enough: a paused campaign still has people queued.
@@ -94,20 +100,22 @@ defmodule Volley.Campaigns do
   everyone), then starts the campaign's process.
   """
   def launch(%Campaign{status: s} = campaign) when s in ["draft", "scheduled"] do
+    scope = Scope.of(campaign)
+
     cond do
       campaign.list_id == nil ->
         {:error, "The list this campaign was for has been deleted."}
 
-      Volley.Audience.list_counts(campaign.list_id).subscribed == 0 ->
+      Volley.Audience.list_counts(scope, campaign.list_id).subscribed == 0 ->
         {:error, "Nobody on this list can be texted: it is empty, or everyone has opted out."}
 
-      campaign.ab_test and Volley.Audience.list_counts(campaign.list_id).subscribed < 4 ->
+      campaign.ab_test and Volley.Audience.list_counts(scope, campaign.list_id).subscribed < 4 ->
         {:error, "An A/B test needs at least 4 people who can be texted. Send one message to this list instead."}
 
       true ->
         # The messages are written out first, because nothing else can write to the
         # database during the transaction, and a long list takes a while.
-        fresh = get(campaign.id)
+        fresh = get(scope, campaign.id)
         rows = fresh && queue_rows(fresh)
 
         # Claiming the campaign and writing its queue is one transaction: of
@@ -121,7 +129,7 @@ defmodule Volley.Campaigns do
                 rows = if same_plan?(fresh, claimed), do: rows, else: queue_rows(claimed)
                 rows |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))
                 AB.begin(claimed)
-                Repo.get!(Campaign, claimed.id)
+                Repo.get!(Campaign, claimed.id, mine(scope))
 
               :stale ->
                 Repo.rollback(:stale)
@@ -129,8 +137,8 @@ defmodule Volley.Campaigns do
           end)
 
         with {:ok, campaign} <- launched do
-          Runner.start(campaign.id)
-          announce(campaign.id)
+          Runner.start(campaign)
+          announce(campaign)
           {:ok, campaign}
         else
           {:error, :stale} -> launch(nil)
@@ -143,9 +151,9 @@ defmodule Volley.Campaigns do
   # Changes a campaign only if it is still in one of the given states, whatever
   # the copy in hand says: it may have finished, or been stopped from another
   # window, since that copy was read.
-  defp move(%Campaign{id: id}, from, set) do
-    case Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status in ^from), set: Keyword.put(set, :updated_at, now())) do
-      {1, _} -> {:ok, get(id)}
+  defp move(%Campaign{id: id} = campaign, from, set) do
+    case Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status in ^from), [set: Keyword.put(set, :updated_at, now())], mine(campaign)) do
+      {1, _} -> {:ok, get(Scope.of(campaign), id)}
       _ -> :stale
     end
   end
@@ -157,7 +165,7 @@ defmodule Volley.Campaigns do
     now = now()
     render = Map.new([nil, "a", "b"], &{&1, Template.renderer(Campaign.variant_body(campaign, &1) || "")})
 
-    contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^campaign.list_id, order_by: c.id)
+    contacts = Repo.all(from(c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^campaign.list_id, order_by: c.id), mine(campaign))
 
     # In an A/B test a random part of the list is given a variant now. Everyone
     # else is queued without one and held until the test is decided, when
@@ -177,14 +185,14 @@ defmodule Volley.Campaigns do
           true -> {"queued", nil}
         end
 
-      %{campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, variant: variant, ab_sample: variant != nil, inserted_at: now, updated_at: now}
+      %{account_id: campaign.account_id, campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, variant: variant, ab_sample: variant != nil, inserted_at: now, updated_at: now}
     end)
   end
 
   def pause(%Campaign{} = c) do
     with {:ok, c} <- move(c, ["running"], status: "paused") do
       Runner.stop(c.id)
-      announce(c.id)
+      announce(c)
       {:ok, c}
     else
       :stale -> {:error, "Only a running campaign can be paused."}
@@ -192,10 +200,10 @@ defmodule Volley.Campaigns do
   end
 
   @doc "Pauses a running campaign because something is wrong that only a person can put right. Its page says what."
-  def halt(id, reason) do
-    with {:ok, c} <- move(%Campaign{id: id}, ["running"], status: "paused", stop_reason: String.slice(reason, 0, 250)) do
+  def halt(scope, id, reason) do
+    with {:ok, c} <- move(%Campaign{id: id, account_id: scope.account_id}, ["running"], status: "paused", stop_reason: String.slice(reason, 0, 250)) do
       Runner.stop(c.id)
-      announce(c.id)
+      announce(c)
     end
 
     :ok
@@ -203,8 +211,8 @@ defmodule Volley.Campaigns do
 
   def resume(%Campaign{} = c) do
     with {:ok, c} <- move(c, ["paused"], status: "running", stop_reason: nil) do
-      Runner.start(c.id)
-      announce(c.id)
+      Runner.start(c)
+      announce(c)
       {:ok, c}
     else
       :stale -> {:error, "Only a paused campaign can be resumed."}
@@ -222,23 +230,23 @@ defmodule Volley.Campaigns do
 
     with {:ok, c} <- move(c, from, status: "cancelled", finished_at: now(), scheduled_at: nil, stop_reason: reason) do
       Runner.stop(c.id)
-      Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), set: [status: "cancelled", updated_at: now()])
-      announce(c.id)
+      Repo.update_all(from(m in Message, where: m.campaign_id == ^c.id and m.status == "queued"), [set: [status: "cancelled", updated_at: now()]], mine(c))
+      announce(c)
       {:ok, c}
     else
       :stale -> {:error, "This campaign has already finished."}
     end
   end
 
-  def complete(id) do
-    {n, _} = Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status == "running"), set: [status: "completed", finished_at: now()])
-    if n > 0, do: announce(id)
+  def complete(%Campaign{id: id} = campaign) do
+    {n, _} = Repo.update_all(from(c in Campaign, where: c.id == ^id and c.status == "running"), [set: [status: "completed", finished_at: now()]], mine(campaign))
+    if n > 0, do: announce(campaign)
     :ok
   end
 
   def set_rate(%Campaign{} = c, rate) when is_integer(rate) and rate in 1..100 do
     c = c |> Ecto.Changeset.change(rate_per_second: rate) |> Repo.update!()
-    announce(c.id)
+    announce(c)
     {:ok, c}
   end
 
@@ -246,9 +254,9 @@ defmodule Volley.Campaigns do
 
   def empty_stats, do: %{total: 0, queued: 0, sending: 0, sent: 0, delivered: 0, failed: 0, skipped: 0, cancelled: 0, replied: 0, opted_out: 0, segments: 0, cost_micros: 0, handed: 0, done: 0}
 
-  def stats(id), do: Map.get(all_stats(id), id, empty_stats())
+  def stats(scope, id), do: Map.get(all_stats(scope, id), id, empty_stats())
 
-  defp all_stats(id \\ nil) do
+  defp all_stats(scope, id \\ nil) do
     q =
       from m in Message,
         where: m.kind == "campaign",
@@ -261,11 +269,11 @@ defmodule Volley.Campaigns do
     from_campaigns = if id, do: dynamic([c], c.opt_out_source == ^"campaign:#{id}"), else: dynamic([c], c.opt_out_source >= "campaign:" and c.opt_out_source < "campaign;")
 
     opted =
-      Repo.all(from c in Contact, where: ^from_campaigns, where: c.status == "opted_out", group_by: c.opt_out_source, select: {c.opt_out_source, count()})
+      Repo.all(from(c in Contact, where: ^from_campaigns, where: c.status == "opted_out", group_by: c.opt_out_source, select: {c.opt_out_source, count()}), mine(scope))
       |> Map.new(fn {"campaign:" <> cid, n} -> {String.to_integer(cid), n} end)
 
     q
-    |> Repo.all()
+    |> Repo.all(mine(scope))
     |> Enum.reduce(%{}, fn {cid, status, n, replied, segments, cost}, acc ->
       s = Map.get(acc, cid, empty_stats())
       s = s |> Map.update!(String.to_existing_atom(status), &(&1 + n)) |> Map.update!(:total, &(&1 + n)) |> Map.update!(:replied, &(&1 + (replied || 0))) |> Map.update!(:segments, &(&1 + (segments || 0))) |> Map.update!(:cost_micros, &(&1 + (cost || 0)))
@@ -278,9 +286,9 @@ defmodule Volley.Campaigns do
   end
 
   @doc "Queued messages held back for their recipient's sending hours, and when the first of them opens."
-  def waiting(id) do
+  def waiting(scope, id) do
     now = now()
-    Repo.one(from m in Message, where: m.campaign_id == ^id and m.status == "queued" and m.not_before > ^DateTime.add(now, 90), select: {count(), min(m.not_before)})
+    Repo.one(from(m in Message, where: m.campaign_id == ^id and m.status == "queued" and m.not_before > ^DateTime.add(now, 90), select: {count(), min(m.not_before)}), mine(scope))
   end
 
   @doc """
@@ -290,18 +298,18 @@ defmodule Volley.Campaigns do
   carrier carries that carrier's answer, and keeps its delay. With a contact
   id, only that person's messages.
   """
-  def recheck_hours(contact_id \\ nil) do
-    held = from m in Message, where: m.kind == "campaign" and m.status == "queued" and is_nil(m.error) and not is_nil(m.not_before)
+  def recheck_hours(scope, contact_id \\ nil) do
+    held = from m in Message, where: m.account_id == ^scope.account_id and m.kind == "campaign" and m.status == "queued" and is_nil(m.error) and not is_nil(m.not_before)
     held = if contact_id, do: from(m in held, where: m.contact_id == ^contact_id), else: held
-    {n, _} = Repo.update_all(held, set: [not_before: nil])
+    {n, _} = Repo.update_all(held, [set: [not_before: nil]], mine(scope))
     n
   end
 
-  def failure_reasons(id) do
-    Repo.all(from m in Message, where: m.campaign_id == ^id and m.status == "failed", group_by: m.error, order_by: [desc: count()], select: {m.error, count()}, limit: 8)
+  def failure_reasons(scope, id) do
+    Repo.all(from(m in Message, where: m.campaign_id == ^id and m.status == "failed", group_by: m.error, order_by: [desc: count()], select: {m.error, count()}, limit: 8), mine(scope))
   end
 
-  def recipients(id, opts \\ %{}) do
+  def recipients(scope, id, opts \\ %{}) do
     q = from m in Message, where: m.campaign_id == ^id and m.kind == "campaign", join: c in assoc(m, :contact), preload: [contact: c], order_by: [desc: m.updated_at, desc: m.id], limit: ^Map.get(opts, :limit, 50), offset: ^Map.get(opts, :offset, 0)
 
     q =
@@ -312,22 +320,23 @@ defmodule Volley.Campaigns do
         _ -> q
       end
 
-    Repo.all(q)
+    Repo.all(q, mine(scope))
   end
 
   @doc "Messages handed to the carrier in each of the last `seconds` seconds, oldest first."
-  def throughput(id, seconds \\ 60) do
+  def throughput(scope, id, seconds \\ 60) do
     now = now()
     from = DateTime.add(now, -(seconds - 1))
-    rows = Repo.all(from m in Message, where: m.campaign_id == ^id and m.sent_at >= ^from, group_by: m.sent_at, select: {m.sent_at, count()}) |> Map.new(fn {t, n} -> {DateTime.to_unix(t), n} end)
+    rows = Repo.all(from(m in Message, where: m.campaign_id == ^id and m.sent_at >= ^from, group_by: m.sent_at, select: {m.sent_at, count()}), mine(scope)) |> Map.new(fn {t, n} -> {DateTime.to_unix(t), n} end)
     start = DateTime.to_unix(from)
     for t <- start..(start + seconds - 1), do: Map.get(rows, t, 0)
   end
 
   @doc "What a campaign would cost and how it would be sent, before it exists."
-  def estimate(body, list_id, settings \\ Settings.all()) do
-    counts = Volley.Audience.list_counts(list_id)
-    sample = list_id && Volley.Audience.sample_contact(list_id)
+  def estimate(scope, body, list_id, settings \\ nil) do
+    settings = settings || Settings.all(scope)
+    counts = Volley.Audience.list_counts(scope, list_id)
+    sample = list_id && Volley.Audience.sample_contact(scope, list_id)
     values = if sample, do: Template.values(sample), else: %{"first_name" => "Alex", "last_name" => "Morgan", "full_name" => "Alex Morgan", "company" => "Acme Co"}
     preview = Template.render(body || "", values)
     count = Segments.count(preview)
@@ -344,8 +353,9 @@ defmodule Volley.Campaigns do
   `parts` says how many people get a message of how many parts, `unicode` how
   many get one part more than others only because of a letter in their details.
   """
-  def forecast(bodies, list_id, settings \\ Settings.all()) do
-    contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^list_id and c.status == "subscribed")
+  def forecast(scope, bodies, list_id, settings \\ nil) do
+    settings = settings || Settings.all(scope)
+    contacts = Repo.all(from(c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^list_id and c.status == "subscribed"), mine(scope))
     # A message without merge fields is the same for everyone, and is counted once.
     plain? = Enum.all?(bodies, &(Template.fields(&1) == []))
     renderers = Enum.map(bodies, &Template.renderer/1)
@@ -369,7 +379,7 @@ defmodule Volley.Campaigns do
 
   defp dearest(renderers, values), do: renderers |> Enum.map(&Segments.count(&1.(values))) |> Enum.max_by(& &1.segments)
 
-  def announce(id), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:campaign, id})
+  def announce(%Campaign{} = c), do: Events.broadcast(c, "campaigns", {:campaign, c.id})
 
   defp now, do: DateTime.utc_now(:second)
 end

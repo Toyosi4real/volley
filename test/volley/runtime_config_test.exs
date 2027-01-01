@@ -2,7 +2,7 @@ defmodule Volley.RuntimeConfigTest do
   # Reads config/runtime.exs as a release would, with the environment changed around it. Nothing is applied.
   use ExUnit.Case, async: false
 
-  @names ~w(TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_FROM PUBLIC_URL VOLLEY_USER VOLLEY_PASSWORD VOLLEY_DB PORT POOL_SIZE PHX_HOST DATABASE_PATH SECRET_KEY_BASE)
+  @names ~w(TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_FROM PUBLIC_URL VOLLEY_USER VOLLEY_PASSWORD VOLLEY_DB VOLLEY_DEMO PORT POOL_SIZE PHX_HOST DATABASE_PATH SECRET_KEY_BASE)
 
   setup do
     before = Map.new(@names, &{&1, System.get_env(&1)})
@@ -31,6 +31,12 @@ defmodule Volley.RuntimeConfigTest do
     assert read(Map.merge(@needed, %{"VOLLEY_USER" => "u", "VOLLEY_PASSWORD" => "p"}))[:basic_auth] == [username: "u", password: "p"]
     assert_raise RuntimeError, ~r/VOLLEY_PASSWORD is needed/, fn -> read(%{"VOLLEY_PASSWORD" => ""}) end
     assert_raise RuntimeError, ~r/VOLLEY_USER is needed/, fn -> read(%{"VOLLEY_USER" => "", "VOLLEY_PASSWORD" => "p"}) end
+  end
+
+  test "the demo is on only when it is asked for" do
+    assert read(@needed)[:demo] == false
+    assert read(%{"VOLLEY_DEMO" => "1"})[:demo] == true
+    assert read(%{"VOLLEY_DEMO" => "0"})[:demo] == false
   end
 
   test "a Twilio account that is only partly set up stops the start instead of quietly simulating" do

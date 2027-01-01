@@ -59,6 +59,10 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Left out of the logs: any field with "password" in its name, and the "value" in
+# which a live page sends a whole form, should one end up in a crash report.
+config :phoenix, :filter_parameters, ["password", "value"]
+
 # Time zones with daylight saving, for sending hours in each recipient's local time.
 config :elixir, :time_zone_database, Tz.TimeZoneDatabase
 

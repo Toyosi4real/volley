@@ -6,7 +6,8 @@ defmodule Volley.Campaigns.Runner do
   that many from the queue, and for each one: drops it if the person has
   opted out since launch, holds it if it is outside their sending hours, and
   otherwise marks it `sending` and hands it to a task that calls the carrier.
-  The process holds no state worth saving: the queue is the database, so
+  Everything it reads, sends and announces is within the campaign's own
+  account. The process holds no state worth saving: the queue is the database, so
   pausing is stopping the process and resuming is starting another.
 
   One that crashes is started again by the scheduler, which looks every
@@ -15,14 +16,16 @@ defmodule Volley.Campaigns.Runner do
   """
   use GenServer, restart: :temporary
   import Ecto.Query
-  alias Volley.{Repo, Campaign, Contact, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns}
+  import Volley.Accounts.Scope, only: [mine: 1]
+  alias Volley.Accounts.Scope
+  alias Volley.{Repo, Campaign, Contact, Message, Messaging, Settings, QuietHours, TokenBucket, Campaigns, Events}
   alias Volley.Campaigns.AB
 
   @tick 100
   # With nothing due, how long until the queue is looked at again. The tests shorten it.
   @idle_tick Application.compile_env(:volley, :idle_tick_ms, 1000)
 
-  def start(id), do: DynamicSupervisor.start_child(Volley.Campaigns.Supervisor, {__MODULE__, id})
+  def start(%Campaign{} = c), do: DynamicSupervisor.start_child(Volley.Campaigns.Supervisor, {__MODULE__, {c.id, c.account_id}})
 
   def stop(id) do
     case Registry.lookup(Volley.Campaigns.Registry, id) do
@@ -54,17 +57,17 @@ defmodule Volley.Campaigns.Runner do
 
   def running?(id), do: Registry.lookup(Volley.Campaigns.Registry, id) != []
 
-  def start_link(id), do: GenServer.start_link(__MODULE__, id, name: {:via, Registry, {Volley.Campaigns.Registry, id}})
+  def start_link({id, _} = arg), do: GenServer.start_link(__MODULE__, arg, name: {:via, Registry, {Volley.Campaigns.Registry, id}})
 
   @impl true
-  def init(id) do
+  def init({id, account_id}) do
     send(self(), :tick)
-    {:ok, %{id: id, bucket: nil, rate: nil}}
+    {:ok, %{id: id, scope: Scope.for_id(account_id), bucket: nil, rate: nil}}
   end
 
   @impl true
   def handle_info(:tick, state) do
-    case Repo.get(Campaign, state.id) do
+    case Repo.get(Campaign, state.id, mine(state.scope)) do
       %Campaign{status: "running"} = campaign ->
         # An A/B test moves on here: test groups sent, wait over, winner chosen.
         campaign = AB.advance(campaign)
@@ -74,8 +77,8 @@ defmodule Volley.Campaigns.Runner do
         # give back what was not needed, so a held message does not cost a send
         bucket = TokenBucket.give_back(bucket, allowed - used)
 
-        if not AB.open?(campaign) and finished?(campaign.id) do
-          Campaigns.complete(campaign.id)
+        if not AB.open?(campaign) and finished?(campaign) do
+          Campaigns.complete(campaign)
           {:stop, :normal, state}
         else
           Process.send_after(self(), :tick, if(due_left?, do: @tick, else: @idle_tick))
@@ -111,14 +114,14 @@ defmodule Volley.Campaigns.Runner do
   # Goes through the next `limit` due messages until `allowed` of them have been handed over.
   defp send_some(campaign, allowed, limit) do
     now = DateTime.utc_now(:second)
-    settings = Settings.all()
+    settings = Settings.all(Scope.of(campaign))
     window = Settings.quiet_window(settings)
     price = Settings.price_micros(settings)
 
     due = from m in Message, where: m.campaign_id == ^campaign.id and m.status == "queued" and (is_nil(m.not_before) or m.not_before <= ^now), order_by: m.id, limit: ^limit, preload: [:contact]
     # While an A/B test is undecided only the two test groups may be sent; everyone else is held.
     due = if AB.open?(campaign), do: from(m in due, where: m.ab_sample), else: due
-    batch = Repo.all(due)
+    batch = Repo.all(due, mine(campaign))
 
     used =
       Enum.reduce_while(batch, 0, fn m, used ->
@@ -126,7 +129,7 @@ defmodule Volley.Campaigns.Runner do
         {if(used < allowed, do: :cont, else: :halt), used}
       end)
 
-    if batch != [], do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:progress, campaign.id})
+    if batch != [], do: Events.broadcast(campaign, "campaigns", {:progress, campaign.id})
     {used, length(batch) == limit}
   end
 
@@ -150,7 +153,7 @@ defmodule Volley.Campaigns.Runner do
         # statement. If not, the message stays queued and the next tick skips it.
         willing = from c in Contact, where: c.id == ^m.contact_id and c.status == "subscribed", select: c.id
 
-        case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.contact_id in subquery(willing)), set: [status: "sending", updated_at: now], inc: [attempts: 1]) do
+        case Repo.update_all(from(x in Message, where: x.id == ^m.id and x.status == "queued" and x.contact_id in subquery(willing)), [set: [status: "sending", updated_at: now], inc: [attempts: 1]], mine(m)) do
           {1, _} ->
             m = %{m | attempts: m.attempts + 1, status: "sending"}
             Task.Supervisor.start_child(Volley.TaskSupervisor, fn -> Messaging.dispatch(m, m.contact.phone, price) end)
@@ -162,7 +165,7 @@ defmodule Volley.Campaigns.Runner do
     end
   end
 
-  defp set(m, fields), do: Repo.update_all(from(x in Message, where: x.id == ^m.id), set: Keyword.put(fields, :updated_at, DateTime.utc_now(:second)))
+  defp set(m, fields), do: Repo.update_all(from(x in Message, where: x.id == ^m.id), [set: Keyword.put(fields, :updated_at, DateTime.utc_now(:second))], mine(m))
 
-  defp finished?(id), do: not Repo.exists?(from m in Message, where: m.campaign_id == ^id and m.status in ["queued", "sending"])
+  defp finished?(campaign), do: not Repo.exists?(from(m in Message, where: m.campaign_id == ^campaign.id and m.status in ["queued", "sending"]), mine(campaign))
 end

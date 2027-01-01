@@ -3,7 +3,7 @@ defmodule VolleyWeb.SettingsLive do
   alias Volley.{Settings, QuietHours, Keywords, Carrier}
 
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, page_title: "Settings", s: form_values(Settings.all()), errors: %{}, saved: false)}
+    {:ok, assign(socket, page_title: "Settings", s: form_values(Settings.all(socket.assigns.current_scope)), errors: %{}, saved: false)}
   end
 
   defp form_values(s) do
@@ -45,8 +45,8 @@ defmodule VolleyWeb.SettingsLive do
 
     update = params |> Map.drop(["price", "quiet_start_t", "quiet_end_t"]) |> Map.merge(%{"quiet_start" => minutes(params["quiet_start_t"]), "quiet_end" => closing(params["quiet_end_t"]), "price_micros" => price})
 
-    case Settings.update(update) do
-      :ok -> {:noreply, socket |> assign(s: form_values(Settings.all()), errors: %{}, saved: true, workspace: Settings.get("workspace"), zone: Settings.get("default_timezone")) |> put_flash(:info, "Settings saved.")}
+    case Settings.update(socket.assigns.current_scope, update) do
+      :ok -> {:noreply, socket |> assign(s: form_values(Settings.all(socket.assigns.current_scope)), errors: %{}, saved: true, workspace: Settings.get(socket.assigns.current_scope, "workspace"), zone: Settings.get(socket.assigns.current_scope, "default_timezone")) |> put_flash(:info, "Settings saved.")}
       {:error, errors} -> {:noreply, assign(socket, s: Map.merge(socket.assigns.s, params), errors: errors, saved: false)}
     end
   end
@@ -72,10 +72,10 @@ defmodule VolleyWeb.SettingsLive do
 
   def render(assigns) do
     tw = Volley.Carrier.Twilio.config()
-    assigns = assign(assigns, simulated: Carrier.simulated?(), carrier: Carrier.label(), public_url: tw[:public_url], from: tw[:from])
+    assigns = assign(assigns, simulated: Carrier.simulated?(assigns.current_scope), connected: Carrier.impl().live?(), carrier: Carrier.label(assigns.current_scope), public_url: tw[:public_url], from: tw[:from])
 
     ~H"""
-    <Layouts.app flash={@flash} active={:settings} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:settings} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head"><div><h1>Settings</h1><p>How this workspace sends, and the rules it keeps.</p></div></header>
 
       <div class="settings">
@@ -83,7 +83,7 @@ defmodule VolleyWeb.SettingsLive do
           <section class="card pad">
             <h2>Workspace</h2>
             <div class="field-row">
-              <label class="field"><span>Workspace name</span><input type="text" name="s[workspace]" value={@s["workspace"]} maxlength="60" class={@errors["workspace"] && "bad"} aria-invalid={@errors["workspace"] && "true"} /><em :if={@errors["workspace"]}>A name {@errors["workspace"]}.</em></label>
+              <label class="field"><span>Workspace name</span><input type="text" name="s[workspace]" value={@s["workspace"]} maxlength="60" class={@errors["workspace"] && "bad"} aria-invalid={@errors["workspace"] && "true"} /><em :if={@errors["workspace"]}>A name {@errors["workspace"]}.</em><small>Also the name of your account.</small></label>
               <label class="field"><span>Sender name shown in previews</span><input type="text" name="s[sender_name]" value={@s["sender_name"]} maxlength="30" placeholder="Your brand" /></label>
             </div>
             <div class="field-row">
@@ -131,7 +131,10 @@ defmodule VolleyWeb.SettingsLive do
               <i></i>
               <div><strong>{@carrier}</strong><span>{if @simulated, do: "Messages are simulated. Nobody receives a text and nothing is charged.", else: "Live. Messages are sent from #{@from}."}</span></div>
             </div>
-            <div :if={@simulated}>
+            <div :if={@simulated and @connected}>
+              <p class="lede">This server is connected to a carrier, but the connection serves one account, and it is not this one. Whoever runs the server can move it here.</p>
+            </div>
+            <div :if={@simulated and not @connected}>
               <p class="lede">To send real texts, start Volley with your own Twilio account:</p>
               <pre class="code">TWILIO_ACCOUNT_SID=AC…
     TWILIO_AUTH_TOKEN=…
@@ -152,7 +155,7 @@ defmodule VolleyWeb.SettingsLive do
             <h2>What Volley enforces</h2>
             <ul class="rules">
               <li><.icon name="shield" /><span><strong>Opt-outs are final.</strong> A STOP reply blocks every later message to that number, in campaigns and in the inbox.</span></li>
-              <li><.icon name="clock" /><span><strong>Sending hours.</strong> {QuietHours.format_minutes(String.to_integer(Settings.get("quiet_start")))} to {QuietHours.format_minutes(String.to_integer(Settings.get("quiet_end")))}, recipient's time.</span></li>
+              <li><.icon name="clock" /><span><strong>Sending hours.</strong> {QuietHours.format_minutes(String.to_integer(Settings.get(@current_scope, "quiet_start")))} to {QuietHours.format_minutes(String.to_integer(Settings.get(@current_scope, "quiet_end")))}, recipient's time.</span></li>
               <li><.icon name="check" /><span><strong>One message each.</strong> A campaign cannot text the same person twice, even after a crash.</span></li>
             </ul>
           </section>

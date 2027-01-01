@@ -57,7 +57,7 @@ defmodule Volley.Accounts.Limiter do
 
   def handle_call({:succeeded, cleared, returned}, _from, seen) do
     seen = Map.drop(seen, cleared)
-    {:reply, :ok, Enum.reduce(returned, seen, fn key, seen -> if seen[key], do: update_in(seen[key], &%{&1 | tries: max(&1.tries - 1, 0), until: 0}), else: seen end)}
+    {:reply, :ok, Enum.reduce(returned, seen, fn key, seen -> if seen[key], do: update_in(seen[key], &%{&1 | tries: max(&1.tries - 1, 0), until: &1.last}), else: seen end)}
   end
 
   def handle_call(:reset, _from, _), do: {:reply, :ok, %{}}
@@ -69,15 +69,16 @@ defmodule Volley.Accounts.Limiter do
     {:noreply, Map.reject(seen, fn {_, e} -> now - e.last >= @quiet end)}
   end
 
-  defp current(nil, now), do: %{tries: 0, last: now, until: 0}
+  defp current(nil, now), do: %{tries: 0, last: now, until: now}
   defp current(e, now), do: if(now - e.last >= @quiet, do: current(nil, now), else: e)
 
   defp count(key, e, now) do
     {free, first, longest} = Map.fetch!(@rules, elem(key, 0))
     tries = e.tries + 1
     wait = if tries < free, do: 0, else: min(longest, first * Integer.pow(2, min(tries - free, 20)))
-    %{tries: tries, last: now, until: if(wait > 0, do: now + wait, else: 0)}
+    %{tries: tries, last: now, until: now + wait}
   end
 
+  # Seconds on a clock nobody can set back. It starts anywhere, often below zero, so only differences mean anything.
   defp now, do: System.monotonic_time(:second)
 end

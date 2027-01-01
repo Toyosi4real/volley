@@ -4,7 +4,7 @@ defmodule Volley.Carrier do
 
   An adapter hands one message to its carrier and says whether it was
   accepted. Delivery receipts and replies come back later, through
-  `Volley.Messaging.record_status/3` and `Volley.Messaging.receive_inbound/2`.
+  `Volley.Messaging.record_status/3` and `Volley.Messaging.receive_inbound/4`.
   """
 
   # `:opted_out` is a refusal because the person told the carrier itself to stop,
@@ -14,9 +14,23 @@ defmodule Volley.Carrier do
   @doc "`ref` is Volley's own message id, echoed back with the delivery receipt."
   @callback send_sms(%{to: String.t(), body: String.t(), ref: integer}) :: outcome
   @callback label() :: String.t()
+  @doc "Whether it reaches real phones and costs real money."
+  @callback live?() :: boolean
 
-  def impl, do: Application.get_env(:volley, :carrier, Volley.Carrier.Simulator)
-  def send_sms(message), do: impl().send_sms(message)
-  def label, do: impl().label()
-  def simulated?, do: impl() == Volley.Carrier.Simulator
+  alias Volley.Accounts
+  alias Volley.Carrier.Simulator
+
+  @doc "What the server is connected to."
+  def impl, do: Application.get_env(:volley, :carrier, Simulator)
+
+  @doc """
+  What an account sends through. A live connection is one phone number paid
+  for by whoever runs the server, so it serves one account, the one that
+  holds it; everyone else gets the simulator. Asked again for every message.
+  """
+  def for_account(owner), do: if(not impl().live?() or Accounts.holds_carrier?(owner), do: impl(), else: Simulator)
+
+  def send_sms(owner, message), do: for_account(owner).send_sms(message)
+  def label(owner), do: for_account(owner).label()
+  def simulated?(owner), do: for_account(owner) == Simulator
 end

@@ -3,7 +3,8 @@ defmodule VolleyWeb.PagesTest do
   import Phoenix.LiveViewTest
   import Volley.TestHelpers
   import Ecto.Query
-  alias Volley.{Audience, Campaigns, Messaging, Settings, Repo}
+  alias Volley.EveryRepo, as: Repo
+  alias Volley.{Audience, Campaigns, Messaging, Settings}
   alias Volley.Carrier.Fake
 
   setup do
@@ -16,7 +17,7 @@ defmodule VolleyWeb.PagesTest do
     {list, contacts} = list_with(n, "Spring list")
     c = campaign(list, %{name: "Spring sale"})
     {:ok, c} = Campaigns.launch(c)
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
     {c, list, contacts}
   end
 
@@ -29,7 +30,7 @@ defmodule VolleyWeb.PagesTest do
 
   test "every page renders with data", %{conn: conn} do
     {c, _list, [first | _]} = finished()
-    Messaging.receive_inbound(first.phone, "Is this still on?")
+    Messaging.receive_inbound(scope(), first.phone, "Is this still on?")
 
     {:ok, _, html} = live(conn, "/")
     assert html =~ "Spring sale"
@@ -81,20 +82,20 @@ defmodule VolleyWeb.PagesTest do
     # Nothing is sent without a name.
     html = view |> element("#composer") |> render_submit(%{"go" => "send"})
     assert html =~ "A name is needed"
-    assert Campaigns.list() == []
+    assert Campaigns.list(scope()) == []
 
     render_change(view, "change", %{"c" => %{"name" => "Flash", "list_id" => to_string(list.id), "body" => "Hi {{first_name|there}}, sale on. Reply STOP to opt out.", "when" => "now", "rate_per_second" => "50"}})
     html = view |> element("#composer") |> render_submit(%{"go" => "send"})
     assert html =~ "Send this campaign now?"
-    assert Campaigns.list() == []
+    assert Campaigns.list(scope()) == []
     refute_receive {:sms, _, _}, 50
 
     render_click(view, "confirm")
-    [%{campaign: c}] = Campaigns.list()
+    [%{campaign: c}] = Campaigns.list(scope())
     assert_redirect(view, "/campaigns/#{c.id}")
     assert_receive {:sms, %{to: "+14155550101", body: "Hi Person1, sale on. Reply STOP to opt out."}, _}
     assert_receive {:sms, %{to: "+14155550102"}, _}
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
   end
 
   test "a draft is saved without sending", %{conn: conn} do
@@ -110,7 +111,7 @@ defmodule VolleyWeb.PagesTest do
     render_click(view, "cancel-confirm")
 
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
-    assert [%{campaign: %{status: "draft", name: "Later"}}] = Campaigns.list()
+    assert [%{campaign: %{status: "draft", name: "Later"}}] = Campaigns.list(scope())
     refute_receive {:sms, _, _}, 100
   end
 
@@ -146,11 +147,11 @@ defmodule VolleyWeb.PagesTest do
     assert html =~ "Waits 1 hour, sends the winner to the other 36"
     assert html =~ "Sends variant A"
     render_click(view, "confirm")
-    [%{campaign: c}] = Campaigns.list()
+    [%{campaign: c}] = Campaigns.list(scope())
     assert_redirect(view, "/campaigns/#{c.id}")
     assert %{ab_test: true, body_b: "Hi {{first_name}} - want first pick of the sale?", ab_sample_percent: 40, ab_wait_minutes: 60, ab_fallback: "a"} = c
 
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).ab_phase == "waiting" end)
     {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
     assert html =~ "A/B test"
     assert html =~ "Waiting for replies"
@@ -162,12 +163,12 @@ defmodule VolleyWeb.PagesTest do
     refute has_element?(view, "#ab-verdict")
 
     winners = Repo.all(from m in Volley.Message, where: m.campaign_id == ^c.id and m.variant == "b" and m.ab_sample, preload: [:contact])
-    for m <- Enum.take(winners, 7), do: Messaging.receive_inbound(m.contact.phone, "Yes please")
+    for m <- Enum.take(winners, 7), do: Messaging.receive_inbound(scope(), m.contact.phone, "Yes please")
     html = eventually(fn -> html = render(view); html =~ "7 replies from 12 messages" && html end)
     assert html =~ "58.3%"
 
     Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
     html = eventually(fn -> html = render(view); html =~ "Variant B won." && html end)
     assert html =~ "B drew replies from 58.3% (7 of 12) against 0.0% (0 of 12) for A."
     assert html =~ "Variant B goes to everyone else."
@@ -183,28 +184,28 @@ defmodule VolleyWeb.PagesTest do
   test "with no clear winner and the campaign set to ask, the page asks and sends what is chosen", %{conn: conn} do
     {list, _} = list_with(40)
     {:ok, c} = Campaigns.launch(campaign(list, %{name: "Ask me", ab_test: true, body_b: "Hello again {{first_name}}", ab_sample_percent: 50, ab_fallback: "ask"}))
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "waiting" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).ab_phase == "waiting" end)
     Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [ab_decide_at: DateTime.add(DateTime.utc_now(:second), -1)])
-    eventually(fn -> Campaigns.get(c.id).ab_phase == "undecided" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).ab_phase == "undecided" end)
 
     {:ok, view, html} = live(conn, "/campaigns/#{c.id}")
     assert html =~ "Needs your choice"
     assert html =~ "Too little data to pick a winner."
     assert html =~ "Nobody replied to either variant, so there is nothing to compare."
     assert html =~ "Nothing more is sent until you choose"
-    assert Campaigns.stats(c.id).queued == 20
+    assert Campaigns.stats(scope(), c.id).queued == 20
 
     html = view |> element("#variant-b button") |> render_click()
     assert html =~ "Send variant B to everyone else?"
     assert html =~ "20 people are waiting"
-    assert Campaigns.get(c.id).ab_phase == "undecided"
+    assert Campaigns.get(scope(), c.id).ab_phase == "undecided"
     html = render_click(view, "choose", %{"v" => "b"})
     assert html =~ "You chose variant B for everyone else."
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
-    assert %{sent: 40} = Campaigns.stats(c.id)
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
+    assert %{sent: 40} = Campaigns.stats(scope(), c.id)
     # A forged second choice changes nothing.
     render_click(view, "choose", %{"v" => "a"})
-    assert Campaigns.get(c.id).ab_winner == "b"
+    assert Campaigns.get(scope(), c.id).ab_winner == "b"
   end
 
   test "a draft A/B campaign shows both variants and the plan before it starts", %{conn: conn} do
@@ -219,13 +220,13 @@ defmodule VolleyWeb.PagesTest do
 
   test "the inbox sends a reply, and offers no reply box for someone who opted out", %{conn: conn} do
     {_c, _list, [a, b | _]} = finished()
-    Messaging.receive_inbound(a.phone, "What time do you open?")
-    Messaging.receive_inbound(b.phone, "STOP")
+    Messaging.receive_inbound(scope(), a.phone, "What time do you open?")
+    Messaging.receive_inbound(scope(), b.phone, "STOP")
     assert_receive {:sms, %{kind: "auto"}, _}
 
     {:ok, view, html} = live(conn, "/inbox/#{a.id}")
     assert html =~ ~s(id="reply")
-    assert Audience.get_contact(a.id).unread == 0
+    assert Audience.get_contact(scope(), a.id).unread == 0
     view |> element("#reply") |> render_submit(%{"body" => "9am tomorrow"})
     assert_receive {:sms, %{to: "+14155550101", body: "9am tomorrow", kind: "reply"}, _}
     assert render(view) =~ "9am tomorrow"
@@ -243,7 +244,7 @@ defmodule VolleyWeb.PagesTest do
     base = %{"workspace" => "Acme", "sender_name" => "Acme", "default_country" => "US", "price" => "0.75", "quiet_start_t" => "10:00", "quiet_end_t" => "18:30", "stop_reply" => "Bye", "start_reply" => "Hi again", "help_reply" => "Help"}
 
     view |> element("#settings") |> render_submit(%{"s" => Map.put(base, "default_timezone", "Mars/Olympus")})
-    assert Settings.get("workspace") != "Acme"
+    assert Settings.get(scope(), "workspace") != "Acme"
 
     # A time left empty, or a window that closes before it opens, is explained next to the field.
     html = view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_start_t" => "", "quiet_end_t" => ""})})
@@ -252,26 +253,26 @@ defmodule VolleyWeb.PagesTest do
     refute html =~ "whole number"
     html = view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_start_t" => "19:00"})})
     assert html =~ "The end must be later than the start."
-    assert Settings.get("workspace") != "Acme"
+    assert Settings.get(scope(), "workspace") != "Acme"
 
     view |> element("#settings") |> render_submit(%{"s" => Map.put(base, "default_timezone", "Europe/Paris")})
-    assert Settings.get("workspace") == "Acme"
-    assert Settings.get("default_timezone") == "Europe/Paris"
-    assert Settings.quiet_window() == {600, 1110}
-    assert Settings.price_micros() == 7500
+    assert Settings.get(scope(), "workspace") == "Acme"
+    assert Settings.get(scope(), "default_timezone") == "Europe/Paris"
+    assert Settings.quiet_window(scope()) == {600, 1110}
+    assert Settings.price_micros(scope()) == 7500
 
     # Midnight closes the day, and is still midnight when the page is opened and saved again.
     view |> element("#settings") |> render_submit(%{"s" => Map.merge(base, %{"default_timezone" => "Europe/Paris", "quiet_end_t" => "00:00"})})
-    assert Settings.quiet_window() == {600, 1440}
+    assert Settings.quiet_window(scope()) == {600, 1440}
     {:ok, view, html} = live(conn, "/settings")
     assert html =~ "10am to midnight"
     view |> element("#settings") |> render_submit()
-    assert Settings.quiet_window() == {600, 1440}
+    assert Settings.quiet_window(scope()) == {600, 1440}
   end
 
   test "a contact is edited, and deleted only after asking", %{conn: conn} do
     {_list, [c]} = list_with(1, "Newsletter")
-    {:ok, vip} = Audience.create_list(%{name: "VIP"})
+    {:ok, vip} = Audience.create_list(scope(), %{name: "VIP"})
     {:ok, view, _} = live(conn, "/contacts")
     view |> element("#c-#{c.id}") |> render_click()
     html = view |> element("#contact button", "Edit") |> render_click()
@@ -284,20 +285,20 @@ defmodule VolleyWeb.PagesTest do
 
     html = render_submit(view, "save-contact", %{"contact" => %{"first_name" => "Zora", "timezone" => "Pacific", "tags" => "vip, , new"}, "lists" => %{"#{vip.id}" => "true"}})
     assert html =~ "America/Los_Angeles"
-    assert %{first_name: "Zora", tags: ["vip", "new"]} = Audience.get_contact(c.id)
-    assert [%{name: "VIP"}] = Audience.contact_lists(c.id)
+    assert %{first_name: "Zora", tags: ["vip", "new"]} = Audience.get_contact(scope(), c.id)
+    assert [%{name: "VIP"}] = Audience.contact_lists(scope(), c.id)
 
     html = view |> element("#contact button", "Delete") |> render_click()
     assert html =~ "Delete Zora?"
-    assert Audience.get_contact(c.id)
+    assert Audience.get_contact(scope(), c.id)
     view |> element("#ask-delete button", "Delete contact") |> render_click()
-    assert Audience.get_contact(c.id) == nil
+    assert Audience.get_contact(scope(), c.id) == nil
   end
 
   test "a scheduled campaign is edited and unscheduled, one that has started is not, and any can be duplicated", %{conn: conn} do
     {list, _} = list_with(4)
     at = DateTime.utc_now(:second) |> DateTime.add(3, :day) |> Map.merge(%{second: 0})
-    {:ok, c} = Campaigns.create(%{name: "Sale", body: "Sale on. STOP to opt out", list_id: list.id, scheduled_at: at, rate_per_second: 7, ab_test: true, body_b: "Sale is on!"})
+    {:ok, c} = Campaigns.create(scope(), %{name: "Sale", body: "Sale on. STOP to opt out", list_id: list.id, scheduled_at: at, rate_per_second: 7, ab_test: true, body_b: "Sale is on!"})
 
     {:ok, view, html} = live(conn, "/campaigns/#{c.id}/edit")
     assert html =~ "Edit campaign"
@@ -307,34 +308,34 @@ defmodule VolleyWeb.PagesTest do
     html = view |> element("#composer") |> render_submit(%{"go" => "send"})
     assert html =~ "Schedule this"
     render_click(view, "confirm")
-    assert %{status: "scheduled", scheduled_at: ^at, body_b: "Sale is on!"} = Campaigns.get(c.id)
+    assert %{status: "scheduled", scheduled_at: ^at, body_b: "Sale is on!"} = Campaigns.get(scope(), c.id)
 
     {:ok, view, _} = live(conn, "/campaigns/#{c.id}/edit")
     render_change(view, "change", %{"c" => %{"name" => "Big sale", "ab" => "false"}})
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
-    assert %{name: "Big sale", status: "draft", scheduled_at: nil, ab_test: false, body_b: nil} = Campaigns.get(c.id)
-    assert length(Campaigns.list()) == 1
+    assert %{name: "Big sale", status: "draft", scheduled_at: nil, ab_test: false, body_b: nil} = Campaigns.get(scope(), c.id)
+    assert length(Campaigns.list(scope())) == 1
 
     # Opened for editing in one window, started from another.
     {:ok, stale, _} = live(conn, "/campaigns/#{c.id}/edit")
-    {:ok, _} = Campaigns.launch(Campaigns.get(c.id))
+    {:ok, _} = Campaigns.launch(Campaigns.get(scope(), c.id))
     render_change(stale, "change", %{"c" => %{"name" => "Too late"}})
     stale |> element("#composer") |> render_submit(%{"go" => "draft"})
     assert_redirect(stale, "/campaigns/#{c.id}")
-    assert Campaigns.get(c.id).name == "Big sale"
+    assert Campaigns.get(scope(), c.id).name == "Big sale"
     assert {:error, {:live_redirect, %{to: to}}} = live(conn, "/campaigns/#{c.id}/edit")
     assert to == "/campaigns/#{c.id}"
 
     {:ok, view, html} = live(conn, "/campaigns/new?from=#{c.id}")
     assert html =~ ~s|value="Big sale (copy)"|
     view |> element("#composer") |> render_submit(%{"go" => "draft"})
-    assert [%{campaign: %{name: "Big sale (copy)", status: "draft"}}, %{campaign: %{name: "Big sale"}}] = Campaigns.list()
+    assert [%{campaign: %{name: "Big sale (copy)", status: "draft"}}, %{campaign: %{name: "Big sale"}}] = Campaigns.list(scope())
   end
 
   test "before it goes out, a campaign says who gets it and exactly what it costs", %{conn: conn} do
     {list, _} = list_with(3)
-    {:ok, _} = Audience.create_contact(%{phone: "4155550201", first_name: "Łukasz"}, list.id)
-    {:ok, blank} = Audience.create_contact(%{phone: "4155550202"}, list.id)
+    {:ok, _} = Audience.create_contact(scope(), %{phone: "4155550201", first_name: "Łukasz"}, list.id)
+    {:ok, blank} = Audience.create_contact(scope(), %{phone: "4155550202"}, list.id)
     Audience.opt_out(blank, "manual")
     body = "Hi {{first_name|there}}, " <> String.duplicate("a", 100)
     c = campaign(list, %{body: body})
@@ -358,7 +359,7 @@ defmodule VolleyWeb.PagesTest do
   test "a scheduled campaign that could not start says why", %{conn: conn} do
     {list, contacts} = list_with(2)
     at = DateTime.add(DateTime.utc_now(:second), 60)
-    {:ok, c} = Campaigns.create(%{name: "Later", body: "Hi", list_id: list.id, scheduled_at: at})
+    {:ok, c} = Campaigns.create(scope(), %{name: "Later", body: "Hi", list_id: list.id, scheduled_at: at})
     for x <- contacts, do: Audience.opt_out(x, "manual")
     ExUnit.CaptureLog.capture_log(fn -> Volley.Campaigns.Scheduler.run_due(DateTime.add(at, 1)) end)
 
@@ -367,7 +368,7 @@ defmodule VolleyWeb.PagesTest do
     assert has_element?(view, "a", "Duplicate")
 
     # Cancelled by a person, there is nothing to explain.
-    {:ok, mine} = Campaigns.create(%{name: "Mine", body: "Hi", list_id: list.id})
+    {:ok, mine} = Campaigns.create(scope(), %{name: "Mine", body: "Hi", list_id: list.id})
     {:ok, _} = Campaigns.cancel(mine)
     {:ok, view, _} = live(conn, "/campaigns/#{mine.id}")
     refute has_element?(view, "#stop-reason")
@@ -375,7 +376,7 @@ defmodule VolleyWeb.PagesTest do
 
   test "the inbox reaches back past its first page, and finds a conversation by person or by what was said", %{conn: conn} do
     {_, contacts} = list_with(45)
-    for {c, i} <- Enum.with_index(contacts), do: {:ok, _} = Messaging.receive_inbound(c.phone, if(i == 0, do: "Is the blue kayak back?", else: "Thanks #{i}"))
+    for {c, i} <- Enum.with_index(contacts), do: {:ok, _} = Messaging.receive_inbound(scope(), c.phone, if(i == 0, do: "Is the blue kayak back?", else: "Thanks #{i}"))
     # the first one is the oldest: same second or not, order it so
     Repo.update_all(Ecto.Query.from(c in Volley.Contact, where: c.id == ^hd(contacts).id), set: [last_inbound_at: ~U[2026-01-01 10:00:00Z]])
 
@@ -394,20 +395,20 @@ defmodule VolleyWeb.PagesTest do
 
   test "someone who asks to be left alone in their own words is opted out from the conversation", %{conn: conn} do
     {_, [c]} = list_with(1)
-    {:ok, _} = Messaging.receive_inbound(c.phone, "Please take my number out of your system")
+    {:ok, _} = Messaging.receive_inbound(scope(), c.phone, "Please take my number out of your system")
     {:ok, view, _} = live(conn, "/inbox/#{c.id}")
     view |> element("button", "Opt out") |> render_click()
-    assert Audience.get_contact(c.id).status == "subscribed"
+    assert Audience.get_contact(scope(), c.id).status == "subscribed"
     html = view |> element("#ask button", "Opt them out") |> render_click()
     assert html =~ "has opted out."
     refute has_element?(view, "#reply")
-    assert %{status: "opted_out", opt_out_source: "manual"} = Audience.get_contact(c.id)
+    assert %{status: "opted_out", opt_out_source: "manual"} = Audience.get_contact(scope(), c.id)
   end
 
   test "a conversation can be followed without seeing it: who said what, what is unread, and why a reply was refused", %{conn: conn} do
     {_, [c, other]} = list_with(2)
-    {:ok, _} = Messaging.receive_inbound(c.phone, "Hello?")
-    {:ok, _} = Messaging.receive_inbound(other.phone, "Hi")
+    {:ok, _} = Messaging.receive_inbound(scope(), c.phone, "Hello?")
+    {:ok, _} = Messaging.receive_inbound(scope(), other.phone, "Hi")
     {:ok, view, _} = live(conn, "/inbox/#{c.id}")
     assert has_element?(view, "#thread-body[role=log] .msg.inbound .sr", "Person1:")
     assert has_element?(view, "#reply-box[aria-label='Reply to Person1']")
@@ -429,15 +430,15 @@ defmodule VolleyWeb.PagesTest do
   end
 
   test "typing in someone who is already a contact puts them on the open list", %{conn: conn} do
-    {:ok, c} = Audience.create_contact(%{phone: "4155550101", first_name: "Ada"})
-    {:ok, _} = Audience.create_list(%{name: "Trade show"})
+    {:ok, c} = Audience.create_contact(scope(), %{phone: "4155550101", first_name: "Ada"})
+    {:ok, _} = Audience.create_list(scope(), %{name: "Trade show"})
     {:ok, view, _} = live(conn, "/contacts")
     view |> element(".list-item", "Trade show") |> render_click()
     add = fn -> view |> element(".page-head button", "Add contact") |> render_click(); view |> element("#add-form") |> render_submit(%{"contact" => %{"phone" => "(415) 555-0101", "first_name" => "A."}}) end
 
     assert add.() =~ "Ada was already a contact with that number, and is on Trade show now."
-    assert [%{name: "Trade show"}] = Audience.contact_lists(c.id)
-    assert Audience.get_contact(c.id).first_name == "Ada"
+    assert [%{name: "Trade show"}] = Audience.contact_lists(scope(), c.id)
+    assert Audience.get_contact(scope(), c.id).first_name == "Ada"
 
     # With no list open there is nothing to add them to.
     view |> element(".list-item", "All contacts") |> render_click()
@@ -446,7 +447,7 @@ defmodule VolleyWeb.PagesTest do
   end
 
   test "a list deleted in another window is noticed when adding or importing into it", %{conn: conn} do
-    {:ok, list} = Audience.create_list(%{name: "Gone soon"})
+    {:ok, list} = Audience.create_list(scope(), %{name: "Gone soon"})
     [adding, importing] = for _ <- 1..2 do
       {:ok, view, _} = live(conn, "/contacts")
       view |> element(".list-item", "Gone soon") |> render_click()
@@ -457,16 +458,16 @@ defmodule VolleyWeb.PagesTest do
     importing |> element(".page-head button", "Import CSV") |> render_click()
     importing |> element("#import-upload") |> render_submit(%{"pasted" => "phone\n4155550109\n"})
     importing |> element("#import-map") |> render_submit(%{})
-    Audience.delete_list(list.id)
+    Audience.delete_list(scope(), list.id)
 
     assert adding |> element("#add-form") |> render_submit(%{"contact" => %{"phone" => "4155550108"}}) =~ "That list has been deleted"
     assert importing |> element("button", "Import 1 contact") |> render_click() =~ "deleted in the meantime"
-    assert Audience.count_contacts() == 0
+    assert Audience.count_contacts(scope()) == 0
   end
 
   test "a list can be renamed and described, but not take another list's name", %{conn: conn} do
-    {:ok, list} = Audience.create_list(%{name: "Leeds"})
-    {:ok, _} = Audience.create_list(%{name: "VIP"})
+    {:ok, list} = Audience.create_list(scope(), %{name: "Leeds"})
+    {:ok, _} = Audience.create_list(scope(), %{name: "VIP"})
     {:ok, view, _} = live(conn, "/contacts")
     view |> element(".list-item", "Leeds") |> render_click()
     view |> element("button[phx-click=edit-list]") |> render_click()
@@ -475,12 +476,12 @@ defmodule VolleyWeb.PagesTest do
     assert save.(%{"name" => "VIP"}) =~ "already used by another list"
     save.(%{"name" => "Leads", "description" => "Asked for offers at the March show"})
     assert has_element?(view, ".list-note", "March show")
-    assert %{name: "Leads"} = Audience.get_list(list.id)
+    assert %{name: "Leads"} = Audience.get_list(scope(), list.id)
   end
 
   test "an open inbox notices a contact opted out, renamed or deleted in another window", %{conn: conn} do
     {_, [a, b]} = list_with(2)
-    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(c.phone, "Hi")
+    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(scope(), c.phone, "Hi")
     {:ok, view, _} = live(conn, "/inbox/#{a.id}")
     assert has_element?(view, ".badge", "1")
 
@@ -490,7 +491,7 @@ defmodule VolleyWeb.PagesTest do
     refute has_element?(view, "#reply")
 
     # Gone with their unread reply, which the count in the navigation no longer includes.
-    Audience.delete_contact(b.id)
+    Audience.delete_contact(scope(), b.id)
     eventually(fn -> not has_element?(view, ".badge") and not has_element?(view, ".convo-list", "Person2") end)
   end
 
@@ -518,13 +519,13 @@ defmodule VolleyWeb.PagesTest do
     refute has_element?(view, ".tabs button", "Cancelled")
     assert view |> element("button", "Cancel campaign") |> render_click() =~ "will never be sent"
     view |> element("#ask button", "Cancel campaign") |> render_click()
-    left = Campaigns.stats(c.id).cancelled
+    left = Campaigns.stats(scope(), c.id).cancelled
     assert left > 0
     assert has_element?(view, ".funnel", "#{left} cancelled")
     view |> element(".tabs button", "Cancelled") |> render_click()
     assert view |> render() |> then(&Regex.scan(~r/id="m-\d+"/, &1)) |> length() == left
 
-    {:ok, later} = Campaigns.create(%{name: "Later", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
+    {:ok, later} = Campaigns.create(scope(), %{name: "Later", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
     {:ok, view, _} = live(conn, "/campaigns/#{later.id}")
     html = view |> element("button", "Cancel campaign") |> render_click()
     assert html =~ "It will not start"
@@ -532,7 +533,7 @@ defmodule VolleyWeb.PagesTest do
   end
 
   test "a start time that passes while the confirmation is open is pointed out", %{conn: conn} do
-    Settings.put("default_timezone", "Etc/UTC")
+    Settings.put(scope(), "default_timezone", "Etc/UTC")
     {list, _} = list_with(1)
     {:ok, view, _} = live(conn, "/campaigns/new")
     form = %{"name" => "Late", "list_id" => to_string(list.id), "body" => "Hi", "when" => "later", "rate_per_second" => "10", "at" => DateTime.utc_now() |> DateTime.add(2, :day) |> Calendar.strftime("%Y-%m-%dT%H:%M")}
@@ -543,16 +544,16 @@ defmodule VolleyWeb.PagesTest do
     html = render_click(view, "confirm")
     assert html =~ "That time has already passed."
     refute html =~ "Schedule this campaign?"
-    assert Campaigns.list() == []
+    assert Campaigns.list(scope()) == []
   end
 
   test "a price finer than a hundredth of a cent is shown as it is, not rounded by the next save", %{conn: conn} do
-    Settings.put("price_micros", "7950")
+    Settings.put(scope(), "price_micros", "7950")
     {:ok, view, _} = live(conn, "/settings")
     assert has_element?(view, ~s(input[name="s[price]"][value="0.795"]))
     view |> element("#settings") |> render_submit()
-    assert Settings.price_micros() == 7950
-    Settings.put("price_micros", "8000")
+    assert Settings.price_micros(scope()) == 7950
+    Settings.put(scope(), "price_micros", "8000")
     {:ok, view, _} = live(conn, "/settings")
     assert has_element?(view, ~s(input[name="s[price]"][value="0.80"]))
   end
@@ -562,14 +563,14 @@ defmodule VolleyWeb.PagesTest do
     {:ok, view, _} = live(conn, "/contacts")
     view |> element("#c-#{c.id}") |> render_click()
     assert view |> element("#contact button", "Mark as opted out") |> render_click() =~ "Only they can undo it"
-    assert Audience.get_contact(c.id).status == "subscribed"
+    assert Audience.get_contact(scope(), c.id).status == "subscribed"
     view |> element("#ask-opt-out button", "Opt them out") |> render_click()
-    assert Audience.get_contact(c.id).status == "opted_out"
+    assert Audience.get_contact(scope(), c.id).status == "opted_out"
   end
 
   test "deleting a list says which scheduled campaigns it would stop", %{conn: conn} do
     {list, _} = list_with(1)
-    {:ok, _} = Campaigns.create(%{name: "Spring sale", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
+    {:ok, _} = Campaigns.create(scope(), %{name: "Spring sale", body: "Hi", list_id: list.id, scheduled_at: DateTime.add(DateTime.utc_now(:second), 3600)})
     campaign(list, %{name: "A draft"})
     {:ok, view, _} = live(conn, "/contacts")
     view |> element(".list-item", "Test list") |> render_click()
@@ -581,7 +582,7 @@ defmodule VolleyWeb.PagesTest do
 
   test "a half-written reply waits while another conversation is looked at, and never lands in it", %{conn: conn} do
     {_, [a, b]} = list_with(2)
-    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(c.phone, "Hi")
+    for c <- [a, b], do: {:ok, _} = Messaging.receive_inbound(scope(), c.phone, "Hi")
     {:ok, view, _} = live(conn, "/inbox/#{a.id}")
     view |> element("#reply") |> render_change(%{"body" => "Let me check"})
     view |> element(".convo-list a", "Person2") |> render_click()
@@ -650,23 +651,23 @@ defmodule VolleyWeb.PagesTest do
     {list, _} = list_with(1)
     {:ok, view, _} = live(conn, "/campaigns/new?list=#{list.id}")
     render_change(view, "change", %{"c" => %{"name" => "Sale", "body" => "Hi all", "when" => "now"}})
-    Audience.delete_list(list.id)
+    Audience.delete_list(scope(), list.id)
     html = view |> element("#composer") |> render_submit(%{"go" => "draft"})
     assert html =~ "That list has been deleted. Choose another."
     assert html =~ "Hi all"
     refute has_element?(view, "option", "Test list")
-    assert Campaigns.list() == []
+    assert Campaigns.list(scope()) == []
   end
 
   test "lists and contacts added, renamed or deleted in another window appear without a reload", %{conn: conn} do
     {:ok, view, _} = live(conn, "/contacts")
-    {:ok, list} = Audience.create_list(%{name: "Walk-ins"})
+    {:ok, list} = Audience.create_list(scope(), %{name: "Walk-ins"})
     eventually(fn -> has_element?(view, ".list-item", "Walk-ins") end)
-    {:ok, _} = Audience.create_contact(%{phone: "4155550177", first_name: "Zora"}, list.id)
+    {:ok, _} = Audience.create_contact(scope(), %{phone: "4155550177", first_name: "Zora"}, list.id)
     eventually(fn -> has_element?(view, "tbody tr", "Zora") end)
-    {:ok, _} = Audience.update_list(list.id, %{name: "Regulars"})
+    {:ok, _} = Audience.update_list(scope(), list.id, %{name: "Regulars"})
     eventually(fn -> has_element?(view, ".list-item", "Regulars") end)
-    Audience.delete_list(list.id)
+    Audience.delete_list(scope(), list.id)
     eventually(fn -> not has_element?(view, ".list-item", "Regulars") end)
   end
 end

@@ -8,7 +8,11 @@ defmodule VolleyWeb.Endpoint do
     store: :cookie,
     key: "_volley_key",
     signing_salt: "gFW7TyQM",
-    same_site: "Lax"
+    same_site: "Lax",
+    http_only: true,
+    # As long as a session lasts, so closing the browser does not sign anyone out. Plug adds
+    # `secure` by itself whenever the request came over HTTPS.
+    max_age: Volley.Accounts.session_days() * 24 * 60 * 60
   ]
 
   socket "/live", Phoenix.LiveView.Socket,

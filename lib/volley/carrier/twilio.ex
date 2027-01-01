@@ -22,6 +22,9 @@ defmodule Volley.Carrier.Twilio do
   @impl true
   def label, do: "Twilio"
 
+  @impl true
+  def live?, do: true
+
   @doc """
   The adapter's settings. `PUBLIC_URL` is read without a trailing slash, so
   `https://example.com/` gives the same webhook addresses, and the same

@@ -29,7 +29,7 @@ defmodule Volley.Application do
   # The scheduler and sample data are left out of the test environment, where tests drive them by hand.
   defp background do
     if Application.get_env(:volley, :background, true) do
-      demo = if System.get_env("VOLLEY_DEMO") in ["1", "true"], do: [Volley.Demo], else: []
+      demo = if Volley.Demo.enabled?(), do: [Volley.Demo], else: []
       demo ++ [Volley.Campaigns.Scheduler]
     else
       []

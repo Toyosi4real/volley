@@ -3,6 +3,7 @@ defmodule Volley.Contact do
   import Ecto.Changeset
 
   schema "contacts" do
+    field :account_id, :integer
     field :phone, :string
     field :first_name, :string
     field :last_name, :string
@@ -27,7 +28,7 @@ defmodule Volley.Contact do
     |> validate_length(:first_name, max: 80)
     |> validate_length(:last_name, max: 80)
     |> name_zone()
-    |> unique_constraint(:phone, message: "is already one of your contacts")
+    |> unique_constraint(:phone, name: :contacts_account_id_phone_index, message: "is already one of your contacts")
   end
 
   defp name_zone(changeset) do

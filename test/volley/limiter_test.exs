@@ -64,6 +64,20 @@ defmodule Volley.LimiterTest do
     assert tries(key, 5, 1900) |> Enum.all?(&(&1 == :ok))
   end
 
+  test "the real clock, which may be far below zero, counts like any other" do
+    for now <- [-576_460_751, 0, System.monotonic_time(:second)] do
+      Limiter.reset()
+      key = [{:pair, "a@example.com", "1.1.1.1"}]
+      assert tries(key, 5, now) |> Enum.all?(&(&1 == :ok))
+      assert Limiter.take(key, now) == {:wait, 5}
+      Limiter.succeeded([], key)
+      assert Limiter.take(key, now) == :ok
+    end
+
+    Limiter.reset()
+    assert Limiter.take([{:account, 1}]) == :ok
+  end
+
   test "many tries at the same moment are counted one by one" do
     key = [{:pair, "a@example.com", "1.1.1.1"}]
     answers = 1..40 |> Enum.map(fn _ -> Task.async(fn -> Limiter.take(key, 1000) end) end) |> Task.await_many()

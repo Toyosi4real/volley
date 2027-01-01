@@ -25,6 +25,9 @@ defmodule Volley.Carrier.Simulator do
   @impl true
   def label, do: "Simulator"
 
+  @impl true
+  def live?, do: false
+
   def config, do: Keyword.merge(@defaults, Application.get_env(:volley, __MODULE__, []))
 
   @impl true
@@ -57,7 +60,8 @@ defmodule Volley.Carrier.Simulator do
         if kind == "campaign" and roll < stop + reply do
           pause(cfg[:reply_delay])
           body = if roll < stop, do: Enum.random(["STOP", "Stop", "stop", "Unsubscribe", "STOP."]), else: Enum.random(@replies)
-          Volley.Messaging.receive_inbound(to, body)
+          # Nobody answers once the account, and the message with it, has been deleted.
+          if scope = Volley.Messaging.scope_of(ref), do: Volley.Messaging.receive_inbound(scope, to, body)
         end
 
       {:failed, reason} ->

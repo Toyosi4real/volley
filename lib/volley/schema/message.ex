@@ -2,6 +2,7 @@ defmodule Volley.Message do
   use Ecto.Schema
 
   schema "messages" do
+    field :account_id, :integer
     field :direction, :string
     # campaign | reply (typed by a person) | auto (keyword response) | inbound
     field :kind, :string

@@ -30,6 +30,9 @@ defmodule VolleyWeb.CoreComponents do
   defp paths("contacts"), do: ~s(<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18.5 14.9c1.7.8 2.7 2.4 3 5.1"/>)
   defp paths("inbox"), do: ~s(<path d="M4 5.5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4.5 3.5v-3.5H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/>)
   defp paths("settings"), do: ~s(<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>)
+  defp paths("account"), do: ~s(<circle cx="12" cy="8.500" r="4"/><path d="M4.500 20.500c.8-4 3.700-6 7.500-6s6.700 2 7.500 6"/>)
+  defp paths("eye"), do: ~s(<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>)
+  defp paths("exit"), do: ~s(<path d="M10 4H6a1.500 1.500 0 0 0-1.500 1.500v13A1.500 1.500 0 0 0 6 20h4"/><path d="M10 12h10"/><path d="m16 8 4 4-4 4"/>)
   defp paths("plus"), do: ~s(<path d="M12 5v14M5 12h14"/>)
   defp paths("search"), do: ~s(<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>)
   defp paths("upload"), do: ~s(<path d="M12 15V4"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>)
@@ -96,6 +99,37 @@ defmodule VolleyWeb.CoreComponents do
     ~H"""
     <p :if={@f.unicode > 0} class="hint" id="forecast-unicode">{VolleyWeb.Format.counted(@f.unicode, "person has a letter", "people have letters")} outside the standard text alphabet in their details, such as Ł or 李, so their message takes more parts.</p>
     <p :if={@f.empty > 0} class="hint strong" id="forecast-empty">{VolleyWeb.Format.counted(@f.empty, "person", "people")} would get an empty message, and will be skipped.</p>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :type, :string, default: "text"
+  attr :value, :string, default: nil
+  attr :error, :string, default: nil
+  attr :hint, :string, default: nil
+  attr :describedby, :string, default: nil, doc: "the id of a message about the whole form that this field should be read with"
+  attr :rest, :global, include: ~w(autocomplete autofocus required maxlength minlength placeholder inputmode spellcheck autocapitalize)
+
+  @doc """
+  A field of the account forms. Its error and hint are tied to it for screen
+  readers, and a password can be shown while it is typed.
+  """
+  def account_field(assigns) do
+    ids = [assigns.describedby, assigns.error && "#{assigns.id}-error", assigns.hint && "#{assigns.id}-hint"] |> Enum.filter(& &1) |> Enum.join(" ")
+    assigns = assign(assigns, ids: if(ids != "", do: ids), bad: assigns.error != nil or assigns.describedby != nil)
+
+    ~H"""
+    <div class="field">
+      <label for={@id}>{@label}</label>
+      <div class={@type == "password" && "secret"}>
+        <input type={@type} id={@id} name={@name} value={@value} class={@bad && "bad"} aria-invalid={@bad && "true"} aria-describedby={@ids} {@rest} />
+        <button :if={@type == "password"} type="button" class="reveal" aria-pressed="false" aria-controls={@id} aria-label={"Show #{String.downcase(@label)}"} phx-click={JS.toggle_attribute({"type", "text", "password"}, to: "##{@id}") |> JS.toggle_attribute({"aria-pressed", "true", "false"})}><.icon name="eye" /></button>
+      </div>
+      <em :if={@error} id={"#{@id}-error"}>{@error}</em>
+      <small :if={@hint} id={"#{@id}-hint"}>{@hint}</small>
+    </div>
     """
   end
 

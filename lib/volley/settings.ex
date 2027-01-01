@@ -1,7 +1,12 @@
 defmodule Volley.Settings do
-  @moduledoc "Workspace settings, stored as rows of text and read with defaults."
+  @moduledoc """
+  One account's settings, stored as rows of text and read with defaults. The
+  workspace's name is the account's own name, kept with the account.
+  """
   import Ecto.Query
-  alias Volley.Repo
+  import Volley.Accounts.Scope, only: [mine: 1]
+  alias Volley.{Repo, Accounts}
+  alias Volley.Accounts.Scope
 
   @defaults %{
     "workspace" => "My workspace",
@@ -21,25 +26,30 @@ defmodule Volley.Settings do
 
   def defaults, do: @defaults
 
-  def all do
-    stored = Repo.all(from s in "settings", select: {s.key, s.value}) |> Map.new()
-    Map.merge(@defaults, stored)
+  def all(scope) do
+    stored = Repo.all(from(s in "settings", select: {s.key, s.value}), mine(scope)) |> Map.new()
+    @defaults |> Map.merge(stored) |> Map.put("workspace", Accounts.name(scope) || @defaults["workspace"])
   end
 
-  def get(key), do: Map.fetch!(all(), key)
+  def get(scope, key), do: Map.fetch!(all(scope), key)
 
-  def put(key, value) when is_map_key(@defaults, key) do
-    Repo.insert_all("settings", [%{key: key, value: to_string(value)}], on_conflict: {:replace, [:value]}, conflict_target: :key)
+  def put(scope, "workspace", name) do
+    {:ok, _} = Accounts.rename(scope, name)
+    :ok
+  end
+
+  def put(scope, key, value) when is_map_key(@defaults, key) do
+    Repo.insert_all("settings", [%{account_id: scope.account_id, key: key, value: to_string(value)}], on_conflict: {:replace, [:value]}, conflict_target: [:account_id, :key])
     :ok
   end
 
   @doc "Checks and saves a map of settings. Returns `:ok` or `{:error, %{key => message}}`."
-  def update(params) do
+  def update(scope, params) do
     params = params |> Map.take(Map.keys(@defaults)) |> name_zone()
     errors = Enum.reduce(params, %{}, fn {k, v}, acc -> case check(k, v) do :ok -> acc; {:error, m} -> Map.put(acc, k, m) end end)
 
     # A change to one end of the sending window is checked against the other end as it is stored.
-    stored = if Map.has_key?(params, "quiet_start") or Map.has_key?(params, "quiet_end"), do: all(), else: @defaults
+    stored = if Map.has_key?(params, "quiet_start") or Map.has_key?(params, "quiet_end"), do: all(scope), else: @defaults
 
     errors =
       with {s, ""} <- Integer.parse(to_string(Map.get(params, "quiet_start", stored["quiet_start"]))),
@@ -51,10 +61,10 @@ defmodule Volley.Settings do
       end
 
     if errors == %{} do
-      before = all()
-      Enum.each(params, fn {k, v} -> put(k, String.trim(to_string(v))) end)
-      after_change = all()
-      if Enum.any?(["quiet_start", "quiet_end", "default_timezone"], &(before[&1] != after_change[&1])), do: Volley.Campaigns.recheck_hours()
+      before = all(scope)
+      Enum.each(params, fn {k, v} -> put(scope, k, String.trim(to_string(v))) end)
+      after_change = all(scope)
+      if Enum.any?(["quiet_start", "quiet_end", "default_timezone"], &(before[&1] != after_change[&1])), do: Volley.Campaigns.recheck_hours(scope)
       :ok
     else
       {:error, errors}
@@ -75,7 +85,15 @@ defmodule Volley.Settings do
   defp check("default_country", v), do: if(v in Volley.Phone.countries(), do: :ok, else: {:error, "is not supported"})
   defp check(k, v) when k in ["quiet_start", "quiet_end"], do: int(v, 0, 1440)
   defp check("price_micros", v), do: int(v, 0, 1_000_000)
-  defp check("workspace", v), do: if(String.trim(to_string(v)) == "", do: {:error, "is needed"}, else: :ok)
+
+  defp check("workspace", v) do
+    cond do
+      String.trim(to_string(v)) == "" -> {:error, "is needed"}
+      String.length(String.trim(to_string(v))) > 60 -> {:error, "can have at most 60 characters"}
+      true -> :ok
+    end
+  end
+
   defp check(k, v) when k in ["stop_reply", "start_reply", "help_reply"] do
     segments = Volley.Segments.count(String.trim(to_string(v))).segments
 
@@ -95,6 +113,8 @@ defmodule Volley.Settings do
     end
   end
 
-  def quiet_window(settings \\ all()), do: {String.to_integer(settings["quiet_start"]), String.to_integer(settings["quiet_end"])}
-  def price_micros(settings \\ all()), do: String.to_integer(settings["price_micros"])
+  def quiet_window(%Scope{} = scope), do: scope |> all() |> quiet_window()
+  def quiet_window(settings), do: {String.to_integer(settings["quiet_start"]), String.to_integer(settings["quiet_end"])}
+  def price_micros(%Scope{} = scope), do: scope |> all() |> price_micros()
+  def price_micros(settings), do: String.to_integer(settings["price_micros"])
 end

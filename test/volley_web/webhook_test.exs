@@ -1,7 +1,8 @@
 defmodule VolleyWeb.WebhookTest do
   use VolleyWeb.ConnCase, async: false
   import Volley.TestHelpers
-  alias Volley.{Audience, Campaigns, Repo, Message}
+  alias Volley.EveryRepo, as: Repo
+  alias Volley.{Audience, Campaigns, Message}
   alias Volley.Carrier.{Fake, Twilio}
 
   @public "https://sms.example.test"
@@ -13,7 +14,7 @@ defmodule VolleyWeb.WebhookTest do
     {list, [contact]} = list_with(1)
     c = campaign(list)
     {:ok, c} = Campaigns.launch(c)
-    eventually(fn -> Campaigns.get(c.id).status == "completed" end)
+    eventually(fn -> Campaigns.get(scope(), c.id).status == "completed" end)
     [message] = Repo.all(Message)
 
     # From here on the workspace is "connected to Twilio".
@@ -74,13 +75,13 @@ defmodule VolleyWeb.WebhookTest do
     conn = signed(conn, "/webhooks/twilio/inbound", %{"From" => contact.phone, "To" => "+15005550006", "Body" => "STOP"})
     assert conn.status == 200
     assert conn.resp_body == "<Response></Response>"
-    assert %{status: "opted_out", opt_out_source: source} = Audience.get_contact(contact.id)
+    assert %{status: "opted_out", opt_out_source: source} = Audience.get_contact(scope(), contact.id)
     assert source == "campaign:#{c.id}"
   end
 
   test "an unsigned reply is refused", %{conn: conn, contact: contact} do
     assert post(conn, "/webhooks/twilio/inbound", %{"From" => contact.phone, "Body" => "STOP"}).status == 403
-    assert Audience.get_contact(contact.id).status == "subscribed"
+    assert Audience.get_contact(scope(), contact.id).status == "subscribed"
   end
 
   test "the addresses do not exist while Twilio is not connected", %{conn: conn, message: m} do
@@ -96,8 +97,8 @@ defmodule VolleyWeb.WebhookTest do
     # The first one again: it must not undo what they said since.
     say.("STOP", "SMin1")
 
-    assert %{status: "subscribed", unread: 2} = Audience.get_contact(contact.id)
-    assert ["STOP", "START"] = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(contact.id), do: b)
+    assert %{status: "subscribed", unread: 2} = Audience.get_contact(scope(), contact.id)
+    assert ["STOP", "START"] = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(scope(), contact.id), do: b)
   end
 
   test "a picture sent with or without words says so in the conversation", %{conn: conn, contact: contact} do
@@ -105,17 +106,17 @@ defmodule VolleyWeb.WebhookTest do
     say.("", "SMp1", "1")
     say.("Like these?", "SMp2", "2")
     say.("No picture", "SMp3", "0")
-    bodies = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(contact.id), do: b)
+    bodies = for(%{kind: "inbound", body: b} <- Volley.Messaging.thread(scope(), contact.id), do: b)
     assert bodies == ["[1 picture or file attached, not shown here]", "Like these?\n[2 pictures or files attached, not shown here]", "No picture"]
 
     # The note is for people to read; the keyword is still found beside it.
     say.("STOP", "SMp4", "1")
-    assert Audience.get_contact(contact.id).status == "opted_out"
+    assert Audience.get_contact(scope(), contact.id).status == "opted_out"
   end
 
   test "a receipt saying the person unsubscribed at Twilio opts them out here too", %{conn: conn, message: m, contact: contact} do
     signed(conn, "/webhooks/twilio/status?ref=#{m.id}", %{"MessageStatus" => "failed", "ErrorCode" => "21610"})
     assert Repo.get(Message, m.id).status == "failed"
-    assert %{status: "opted_out", opt_out_source: "carrier"} = Audience.get_contact(contact.id)
+    assert %{status: "opted_out", opt_out_source: "carrier"} = Audience.get_contact(scope(), contact.id)
   end
 end

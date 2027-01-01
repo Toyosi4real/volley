@@ -5,19 +5,19 @@ defmodule VolleyWeb.InboxLive do
   @page 40
 
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Enum.each(~w(inbox audience), &Phoenix.PubSub.subscribe(Volley.PubSub, &1))
+    if connected?(socket), do: Volley.Events.subscribe(socket.assigns.current_scope, ~w(inbox audience))
     {:ok, assign(socket, page_title: "Inbox", only_unread: false, q: "", limit: @page, draft: "", drafts: %{}, reload_pending: false, send_error: nil, ask: false)}
   end
 
   def handle_params(params, _uri, socket) do
-    contact = with id when is_binary(id) <- params["id"], {n, ""} <- Integer.parse(id), do: Audience.get_contact(n), else: (_ -> nil)
-    if contact, do: Messaging.mark_read(contact.id)
+    contact = with id when is_binary(id) <- params["id"], {n, ""} <- Integer.parse(id), do: Audience.get_contact(socket.assigns.current_scope, n), else: (_ -> nil)
+    if contact, do: Messaging.mark_read(socket.assigns.current_scope, contact.id)
     # What was typed to someone is still there after a look at another conversation.
     {:noreply, socket |> assign(contact: contact, draft: (contact && socket.assigns.drafts[contact.id]) || "", send_error: nil, ask: false) |> load()}
   end
 
   def handle_info(:reload, socket) do
-    if socket.assigns.contact, do: Messaging.mark_read(socket.assigns.contact.id)
+    if socket.assigns.contact, do: Messaging.mark_read(socket.assigns.current_scope, socket.assigns.contact.id)
     {:noreply, socket |> assign(reload_pending: false) |> load()}
   end
 
@@ -51,11 +51,11 @@ defmodule VolleyWeb.InboxLive do
   end
 
   defp load(socket) do
-    contact = socket.assigns.contact && Audience.get_contact(socket.assigns.contact.id)
+    contact = socket.assigns.contact && Audience.get_contact(socket.assigns.current_scope, socket.assigns.contact.id)
     a = socket.assigns
     # One more than is shown, to know whether there are more.
-    found = Messaging.conversations(%{unread: a.only_unread, q: a.q, limit: a.limit + 1})
-    assign(socket, contact: contact, conversations: Enum.take(found, a.limit), more?: length(found) > a.limit, thread: if(contact, do: Messaging.thread(contact.id), else: []))
+    found = Messaging.conversations(a.current_scope, %{unread: a.only_unread, q: a.q, limit: a.limit + 1})
+    assign(socket, contact: contact, conversations: Enum.take(found, a.limit), more?: length(found) > a.limit, thread: if(contact, do: Messaging.thread(a.current_scope, contact.id), else: []))
   end
 
   defp tick("delivered"), do: "Delivered"
@@ -71,7 +71,7 @@ defmodule VolleyWeb.InboxLive do
     assigns = assign(assigns, count: count, days: days)
 
     ~H"""
-    <Layouts.app flash={@flash} active={:inbox} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:inbox} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <div class={["inbox", @contact && "has-thread"]}>
         <aside class="inbox-list">
           <header>

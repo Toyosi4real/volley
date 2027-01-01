@@ -1,14 +1,16 @@
 defmodule Volley.Audience do
-  @moduledoc "Contacts, lists and CSV import."
+  @moduledoc "Contacts, lists and CSV import, each belonging to one account."
   import Ecto.Query
-  alias Volley.{Repo, Contact, Suppression, Settings, Phone, Csv}
+  import Volley.Accounts.Scope, only: [mine: 1]
+  alias Volley.{Repo, Contact, Suppression, Settings, Phone, Csv, Events}
+  alias Volley.Accounts.Scope
   alias Volley.List, as: ContactList
 
   # ---- lists ----
 
-  def lists do
+  def lists(scope) do
     Repo.all(
-      from l in ContactList,
+      from(l in ContactList,
         left_join: m in "list_members", on: m.list_id == l.id,
         left_join: c in Contact, on: c.id == m.contact_id,
         group_by: l.id,
@@ -20,48 +22,50 @@ defmodule Volley.Audience do
           inserted_at: l.inserted_at,
           total: count(c.id),
           subscribed: sum(fragment("CASE WHEN ? = 'subscribed' THEN 1 ELSE 0 END", c.status))
-        }
+        }),
+      mine(scope)
     )
     |> Enum.map(&%{&1 | subscribed: &1.subscribed || 0})
   end
 
-  def get_list(id), do: Repo.get(ContactList, id)
+  def get_list(scope, id), do: Repo.get(ContactList, id, mine(scope))
 
-  def create_list(attrs), do: %ContactList{} |> ContactList.changeset(attrs) |> Repo.insert() |> tell()
+  def create_list(scope, attrs), do: %ContactList{account_id: scope.account_id} |> ContactList.changeset(attrs) |> Repo.insert() |> tell()
 
-  def update_list(id, attrs) do
-    case Repo.get(ContactList, id) do
+  def update_list(scope, id, attrs) do
+    case get_list(scope, id) do
       nil -> {:error, :gone}
       list -> list |> ContactList.changeset(attrs) |> Repo.update() |> tell()
     end
   end
 
-  def delete_list(id) do
-    case Repo.get(ContactList, id) do
+  def delete_list(scope, id) do
+    case get_list(scope, id) do
       nil -> :ok
       list -> list |> Repo.delete() |> tell(); :ok
     end
   end
 
   # Other open windows show what has changed.
-  defp tell({:ok, _} = done) do
-    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+  defp tell({:ok, row} = done) do
+    Events.broadcast(row, "audience", :audience_changed)
     done
   end
 
   defp tell(other), do: other
 
   @doc "How many people on a list can and cannot be texted."
-  def list_counts(nil), do: %{total: 0, subscribed: 0, opted_out: 0}
+  def list_counts(_scope, nil), do: %{total: 0, subscribed: 0, opted_out: 0}
 
-  def list_counts(list_id) do
+  def list_counts(scope, list_id) do
     rows =
       Repo.all(
-        from c in Contact,
+        from(c in Contact,
           join: m in "list_members", on: m.contact_id == c.id,
           where: m.list_id == ^list_id,
           group_by: c.status,
-          select: {c.status, count()}
+          select: {c.status, count()}),
+        mine(scope)
       )
       |> Map.new()
 
@@ -70,17 +74,19 @@ defmodule Volley.Audience do
     %{total: sub + out, subscribed: sub, opted_out: out}
   end
 
-  def sample_contact(list_id) do
+  def sample_contact(scope, list_id) do
     Repo.one(
-      from c in Contact,
+      from(c in Contact,
         join: m in "list_members", on: m.contact_id == c.id,
         where: m.list_id == ^list_id and c.status == "subscribed",
         order_by: c.id,
-        limit: 1
+        limit: 1),
+      mine(scope)
     )
   end
 
-  def add_to_list(list_id, contact_ids) do
+  def add_to_list(scope, list_id, contact_ids) do
+    %ContactList{} = Repo.get!(ContactList, list_id, mine(scope))
     rows = Enum.map(contact_ids, &%{list_id: list_id, contact_id: &1})
     rows |> Enum.chunk_every(400) |> Enum.each(&Repo.insert_all("list_members", &1, on_conflict: :nothing))
     :ok
@@ -88,29 +94,29 @@ defmodule Volley.Audience do
 
   # ---- contacts ----
 
-  def get_contact(id), do: Repo.get(Contact, id)
-  def get_contact_by_phone(phone), do: Repo.get_by(Contact, phone: phone)
+  def get_contact(scope, id), do: Repo.get(Contact, id, mine(scope))
+  def get_contact_by_phone(scope, phone), do: Repo.get_by(Contact, [phone: phone], mine(scope))
 
-  def contact_lists(contact_id) do
-    Repo.all(from l in ContactList, join: m in "list_members", on: m.list_id == l.id, where: m.contact_id == ^contact_id, order_by: l.name, select: %{id: l.id, name: l.name})
+  def contact_lists(scope, contact_id) do
+    Repo.all(from(l in ContactList, join: m in "list_members", on: m.list_id == l.id, where: m.contact_id == ^contact_id, order_by: l.name, select: %{id: l.id, name: l.name}), mine(scope))
   end
 
-  def count_contacts(opts \\ %{}), do: opts |> contacts_query() |> exclude(:order_by) |> Repo.aggregate(:count)
+  def count_contacts(scope, opts \\ %{}), do: opts |> contacts_query() |> exclude(:order_by) |> Repo.aggregate(:count, mine(scope))
 
-  def contacts(opts \\ %{}) do
+  def contacts(scope, opts \\ %{}) do
     limit = Map.get(opts, :limit, 50)
     offset = Map.get(opts, :offset, 0)
-    opts |> contacts_query() |> limit(^limit) |> offset(^offset) |> Repo.all()
+    opts |> contacts_query() |> limit(^limit) |> offset(^offset) |> Repo.all(mine(scope))
   end
 
   @doc "The next `limit` contacts of a search after the one with id `last`, oldest first, for going through all of them."
-  def contacts_after(opts, last, limit) do
+  def contacts_after(scope, opts, last, limit) do
     q = opts |> contacts_query() |> exclude(:order_by)
-    Repo.all(from c in q, where: c.id > ^last, order_by: c.id, limit: ^limit)
+    Repo.all(from(c in q, where: c.id > ^last, order_by: c.id, limit: ^limit), mine(scope))
   end
 
-  @doc "A query for the ids of the contacts a search finds, for use inside another query."
-  def matching_ids(term), do: %{q: term} |> contacts_query() |> exclude(:order_by) |> select([c], c.id)
+  @doc "A query for the ids of the contacts a search finds, for use inside another query, which limits it to the account itself."
+  def matching_ids(scope, term), do: %{q: term} |> contacts_query() |> exclude(:order_by) |> where([c], c.account_id == ^scope.account_id) |> select([c], c.id)
 
   defp contacts_query(opts) do
     q = from c in Contact, order_by: [desc: c.id]
@@ -146,20 +152,20 @@ defmodule Volley.Audience do
     end
   end
 
-  def status_counts do
-    rows = Repo.all(from c in Contact, group_by: c.status, select: {c.status, count()}) |> Map.new()
+  def status_counts(scope) do
+    rows = Repo.all(from(c in Contact, group_by: c.status, select: {c.status, count()}), mine(scope)) |> Map.new()
     sub = Map.get(rows, "subscribed", 0)
     out = Map.get(rows, "opted_out", 0)
     %{all: sub + out, subscribed: sub, opted_out: out}
   end
 
-  def create_contact(attrs, list_id \\ nil) do
-    country = Settings.get("default_country")
+  def create_contact(scope, attrs, list_id \\ nil) do
+    country = Settings.get(scope, "default_country")
 
-    with {:ok, contact} <- %Contact{} |> Contact.changeset(attrs, country) |> Repo.insert() do
-      if list_id, do: add_to_list(list_id, [contact.id])
-      restore_opt_outs([contact.phone])
-      tell({:ok, get_contact(contact.id)})
+    with {:ok, contact} <- %Contact{account_id: scope.account_id} |> Contact.changeset(attrs, country) |> Repo.insert() do
+      if list_id, do: add_to_list(scope, list_id, [contact.id])
+      restore_opt_outs(scope, [contact.phone])
+      tell({:ok, get_contact(scope, contact.id)})
     end
   end
 
@@ -168,16 +174,16 @@ defmodule Volley.Audience do
   joins the list as they are, their details untouched: `{:already, contact}`.
   Without a list, a number that is taken is an error like any other.
   """
-  def add_person(attrs, list_id) do
-    with {:error, cs} when list_id != nil <- create_contact(attrs, list_id),
+  def add_person(scope, attrs, list_id) do
+    with {:error, cs} when list_id != nil <- create_contact(scope, attrs, list_id),
          {_, [constraint: :unique, constraint_name: _]} <- cs.errors[:phone],
-         %Contact{} = contact <- get_contact_by_phone(Ecto.Changeset.get_field(cs, :phone)) do
-      add_to_list(list_id, [contact.id])
+         %Contact{} = contact <- get_contact_by_phone(scope, Ecto.Changeset.get_field(cs, :phone)) do
+      add_to_list(scope, list_id, [contact.id])
       {:already, contact}
     else
       {:ok, contact} -> {:ok, contact}
       {:error, cs} -> {:error, cs}
-      _ -> create_contact(attrs, list_id)
+      _ -> create_contact(scope, attrs, list_id)
     end
   end
 
@@ -187,8 +193,9 @@ defmodule Volley.Audience do
   opt-out belongs to it. A new number that opted out in the past still is.
   """
   def update_contact(%Contact{} = contact, attrs, list_ids \\ nil) do
-    contact = get_contact(contact.id) || contact
-    changeset = Contact.changeset(contact, attrs, Settings.get("default_country"))
+    scope = Scope.of(contact)
+    contact = get_contact(scope, contact.id) || contact
+    changeset = Contact.changeset(contact, attrs, Settings.get(scope, "default_country"))
     moved? = Ecto.Changeset.changed?(changeset, :phone)
 
     changeset =
@@ -199,23 +206,23 @@ defmodule Volley.Audience do
     result =
       Repo.transaction(fn ->
         with {:ok, updated} <- Repo.update(changeset, stale_error_field: :phone, stale_error_message: "belongs to a contact who was just deleted") do
-          if moved?, do: restore_opt_outs([updated.phone])
-          if list_ids, do: set_lists(updated.id, list_ids)
+          if moved?, do: restore_opt_outs(scope, [updated.phone])
+          if list_ids, do: set_lists(scope, updated.id, list_ids)
           # Messages held for the old time zone's morning are looked at again.
-          if updated.timezone != contact.timezone, do: Volley.Campaigns.recheck_hours(updated.id)
-          get_contact(updated.id)
+          if updated.timezone != contact.timezone, do: Volley.Campaigns.recheck_hours(scope, updated.id)
+          get_contact(scope, updated.id)
         else
           {:error, changeset} -> Repo.rollback(changeset)
         end
       end)
 
-    if match?({:ok, _}, result), do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    if match?({:ok, _}, result), do: Events.broadcast(scope, "audience", :audience_changed)
     result
   end
 
-  defp set_lists(contact_id, list_ids) do
+  defp set_lists(scope, contact_id, list_ids) do
     Repo.delete_all(from m in "list_members", where: m.contact_id == ^contact_id and m.list_id not in ^list_ids)
-    known = Repo.all(from l in ContactList, where: l.id in ^list_ids, select: l.id)
+    known = Repo.all(from(l in ContactList, where: l.id in ^list_ids, select: l.id), mine(scope))
     Repo.insert_all("list_members", Enum.map(known, &%{list_id: &1, contact_id: contact_id}), on_conflict: :nothing)
   end
 
@@ -223,39 +230,39 @@ defmodule Volley.Audience do
   Deletes a contact. If they had opted out, their number is kept on the
   do-not-text list, so adding or importing it again cannot resubscribe them.
   """
-  def delete_contact(id) do
+  def delete_contact(scope, id) do
     Repo.transaction(fn ->
-      case Repo.get(Contact, id) do
+      case get_contact(scope, id) do
         %Contact{status: "opted_out"} = c ->
-          Repo.insert_all(Suppression, [%{phone: c.phone, opted_out_at: c.opted_out_at || DateTime.utc_now(:second), source: c.opt_out_source}], on_conflict: :nothing)
+          Repo.insert_all(Suppression, [%{account_id: c.account_id, phone: c.phone, opted_out_at: c.opted_out_at || DateTime.utc_now(:second), source: c.opt_out_source}], on_conflict: :nothing)
 
         _ ->
           :ok
       end
 
-      Repo.delete_all(from c in Contact, where: c.id == ^id)
+      Repo.delete_all(from(c in Contact, where: c.id == ^id), mine(scope))
     end)
 
-    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
-    Phoenix.PubSub.broadcast(Volley.PubSub, "nav", :unread_changed)
+    Events.broadcast(scope, "audience", :audience_changed)
+    Events.broadcast(scope, "nav", :unread_changed)
     :ok
   end
 
   @doc "How many deleted numbers are still on the do-not-text list."
-  def suppressed_count, do: Repo.aggregate(Suppression, :count)
+  def suppressed_count(scope), do: Repo.aggregate(Suppression, :count, mine(scope))
 
   @doc """
   Marks contacts just created with any of `phones` as opted out again if the
   number opted out before its contact was deleted. The opt-out then lives on
   the contact, with its original date and source, and only START undoes it.
   """
-  def restore_opt_outs(phones) do
+  def restore_opt_outs(scope, phones) do
     phones
     |> Enum.chunk_every(500)
-    |> Enum.flat_map(&Repo.all(from s in Suppression, where: s.phone in ^&1))
+    |> Enum.flat_map(&Repo.all(from(s in Suppression, where: s.phone in ^&1), mine(scope)))
     |> Enum.each(fn s ->
-      {n, _} = Repo.update_all(from(c in Contact, where: c.phone == ^s.phone), set: [status: "opted_out", opted_out_at: s.opted_out_at, opt_out_source: s.source])
-      if n > 0, do: Repo.delete_all(from x in Suppression, where: x.phone == ^s.phone)
+      {n, _} = Repo.update_all(from(c in Contact, where: c.phone == ^s.phone), [set: [status: "opted_out", opted_out_at: s.opted_out_at, opt_out_source: s.source]], mine(scope))
+      if n > 0, do: Repo.delete_all(from(x in Suppression, where: x.phone == ^s.phone), mine(scope))
     end)
 
     :ok
@@ -264,15 +271,15 @@ defmodule Volley.Audience do
   @doc "Marks a contact as opted out. Nothing is sent to them again until they opt back in."
   def opt_out(%Contact{} = contact, source) do
     now = DateTime.utc_now(:second)
-    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status != "opted_out"), set: [status: "opted_out", opted_out_at: now, opt_out_source: source, updated_at: now])
-    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status != "opted_out"), [set: [status: "opted_out", opted_out_at: now, opt_out_source: source, updated_at: now]], mine(contact))
+    if n > 0, do: Events.broadcast(contact, "audience", :audience_changed)
     n > 0
   end
 
   def opt_in(%Contact{} = contact) do
     now = DateTime.utc_now(:second)
-    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status == "opted_out"), set: [status: "subscribed", opted_out_at: nil, opt_out_source: nil, updated_at: now])
-    if n > 0, do: Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    {n, _} = Repo.update_all(from(c in Contact, where: c.id == ^contact.id and c.status == "opted_out"), [set: [status: "subscribed", opted_out_at: nil, opt_out_source: nil, updated_at: now]], mine(contact))
+    if n > 0, do: Events.broadcast(contact, "audience", :audience_changed)
     n > 0
   end
 
@@ -293,8 +300,8 @@ defmodule Volley.Audience do
   with the option `:all_opted_out`) is opted out here too, new or not, even if
   only one of several rows with their number says so. `marked_out` counts them.
   """
-  def plan_import(rows, mapping, opts \\ []) do
-    country = opts[:country] || Settings.get("default_country")
+  def plan_import(scope, rows, mapping, opts \\ []) do
+    country = opts[:country] || Settings.get(scope, "default_country")
     out? = fn row -> opts[:all_opted_out] == true or opted_out_cell?(mapping[:opt_out] && Enum.at(row, mapping[:opt_out])) end
     phone_col = Map.fetch!(mapping, :phone)
 
@@ -317,9 +324,9 @@ defmodule Volley.Audience do
       end)
 
     phones = for %{kind: :new, phone: p} <- entries, do: p
-    known = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: {c.phone, c.status})) |> Map.new()
+    known = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from(c in Contact, where: c.phone in ^&1, select: {c.phone, c.status}), mine(scope))) |> Map.new()
 
-    suppressed = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from s in Suppression, where: s.phone in ^&1, select: s.phone)) |> MapSet.new()
+    suppressed = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from(s in Suppression, where: s.phone in ^&1, select: s.phone), mine(scope))) |> MapSet.new()
 
     entries =
       Enum.map(entries, fn
@@ -399,31 +406,31 @@ defmodule Volley.Audience do
   end
 
   @doc "Carries out a plan from `plan_import/3`, adding everyone valid to `list_id` if given."
-  def run_import(plan, list_id \\ nil) do
+  def run_import(scope, plan, list_id \\ nil) do
     now = DateTime.utc_now(:second)
 
     Repo.transaction(fn ->
-      new = for %{kind: :new} = e <- plan.entries, do: Map.merge(e.attrs, %{phone: e.phone, status: "subscribed", fields: %{}, unread: 0, inserted_at: now, updated_at: now})
-      new |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Contact, &1, on_conflict: :nothing, conflict_target: :phone))
-      restore_opt_outs(for %{kind: :new, suppressed: true} = e <- plan.entries, do: e.phone)
+      new = for %{kind: :new} = e <- plan.entries, do: Map.merge(e.attrs, %{account_id: scope.account_id, phone: e.phone, status: "subscribed", fields: %{}, unread: 0, inserted_at: now, updated_at: now})
+      new |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Contact, &1, on_conflict: :nothing, conflict_target: [:account_id, :phone]))
+      restore_opt_outs(scope, for(%{kind: :new, suppressed: true} = e <- plan.entries, do: e.phone))
 
       for phones <- for(%{out: true, phone: p} <- plan.entries, uniq: true, do: p) |> Enum.chunk_every(500) do
-        Repo.update_all(from(c in Contact, where: c.phone in ^phones and c.status != "opted_out"), set: [status: "opted_out", opted_out_at: now, opt_out_source: "import", updated_at: now])
+        Repo.update_all(from(c in Contact, where: c.phone in ^phones and c.status != "opted_out"), [set: [status: "opted_out", opted_out_at: now, opt_out_source: "import", updated_at: now]], mine(scope))
       end
 
-      fill_blanks(for %{kind: :existing} = e <- plan.entries, do: e)
-      add_tags(for %{kind: :existing, attrs: %{tags: [_ | _] = tags}} = e <- plan.entries, into: %{}, do: {e.phone, tags})
+      fill_blanks(scope, for(%{kind: :existing} = e <- plan.entries, do: e))
+      add_tags(scope, for(%{kind: :existing, attrs: %{tags: [_ | _] = tags}} = e <- plan.entries, into: %{}, do: {e.phone, tags}))
 
       if list_id do
         phones = for %{kind: k, phone: p} <- plan.entries, k in [:new, :existing], do: p
-        ids = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from c in Contact, where: c.phone in ^&1, select: c.id))
-        add_to_list(list_id, ids)
+        ids = phones |> Enum.chunk_every(500) |> Enum.flat_map(&Repo.all(from(c in Contact, where: c.phone in ^&1, select: c.id), mine(scope)))
+        add_to_list(scope, list_id, ids)
       end
 
       :ok
     end)
 
-    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    Events.broadcast(scope, "audience", :audience_changed)
     %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
   end
 
@@ -431,23 +438,23 @@ defmodule Volley.Audience do
 
   # What the file knows and the contact does not. Most people in a file that is
   # imported again have nothing to fill in, and are not written to.
-  defp fill_blanks(entries) do
+  defp fill_blanks(scope, entries) do
     for chunk <- Enum.chunk_every(entries, 500),
         by_phone = Map.new(chunk, &{&1.phone, &1.attrs}),
-        contact <- Repo.all(from c in Contact, where: c.phone in ^Map.keys(by_phone), select: map(c, ^[:id, :phone | @fillable])),
+        contact <- Repo.all(from(c in Contact, where: c.phone in ^Map.keys(by_phone), select: map(c, ^[:id, :phone | @fillable])), mine(scope)),
         set = for(f <- @fillable, contact[f] in [nil, ""], v = by_phone[contact.phone][f], do: {f, v}),
         set != [] do
-      Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: set)
+      Repo.update_all(from(c in Contact, where: c.id == ^contact.id), [set: set], mine(scope))
     end
   end
 
   # Tags add up: a contact keeps the ones they have and gains the file's.
-  defp add_tags(by_phone) do
+  defp add_tags(scope, by_phone) do
     for phones <- by_phone |> Map.keys() |> Enum.chunk_every(500),
-        {id, phone, have} <- Repo.all(from c in Contact, where: c.phone in ^phones, select: {c.id, c.phone, c.tags}),
+        {id, phone, have} <- Repo.all(from(c in Contact, where: c.phone in ^phones, select: {c.id, c.phone, c.tags}), mine(scope)),
         both = Enum.uniq(have ++ by_phone[phone]),
         both != have do
-      Repo.update_all(from(c in Contact, where: c.id == ^id), set: [tags: both])
+      Repo.update_all(from(c in Contact, where: c.id == ^id), [set: [tags: both]], mine(scope))
     end
   end
 
@@ -458,7 +465,7 @@ defmodule Volley.Audience do
   file: `{2, ["Amara", …]}`. A file that starts straight in with a person,
   which a phone number in its first row gives away, has blank headers.
   """
-  def read_csv(data) do
+  def read_csv(scope, data) do
     with {:ok, rows} <- Csv.parse_numbered(data) do
       case rows do
         [] ->
@@ -468,7 +475,7 @@ defmodule Volley.Audience do
           {:error, "the file has #{length(rows) - 1} rows; the limit is 200,000"}
 
         [{_, first} | rest] ->
-          country = Settings.get("default_country")
+          country = Settings.get(scope, "default_country")
 
           cond do
             Enum.any?(first, &phone?(&1, country)) -> {:ok, Enum.map(first, fn _ -> "" end), rows}
@@ -485,9 +492,9 @@ defmodule Volley.Audience do
   that says "phone" over something else ("Phone 1 - Label", a count of phones)
   gives way to a column that does hold them.
   """
-  def guess_mapping(headers, rows) do
+  def guess_mapping(scope, headers, rows) do
     mapping = Csv.guess_mapping(headers)
-    country = Settings.get("default_country")
+    country = Settings.get(scope, "default_country")
     sample = rows |> Enum.take(20) |> Enum.map(&elem(&1, 1))
     phones = fn i -> Enum.count(sample, &phone?(Enum.at(&1, i), country)) end
     named = mapping[:phone]

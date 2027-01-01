@@ -7,6 +7,7 @@ defmodule Volley.Carrier.Fake do
   @behaviour Volley.Carrier
 
   def label, do: "Fake"
+  def live?, do: false
 
   def setup(test_pid, answer \\ fn _ -> {:ok, "FAKE" <> Integer.to_string(System.unique_integer([:positive]))} end) do
     :persistent_term.put(__MODULE__, {test_pid, answer})

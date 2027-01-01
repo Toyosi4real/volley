@@ -5,6 +5,7 @@ defmodule Volley.Campaign do
   @statuses ~w(draft scheduled running paused completed cancelled)
 
   schema "campaigns" do
+    field :account_id, :integer
     field :name, :string
     field :body, :string
     field :status, :string, default: "draft"

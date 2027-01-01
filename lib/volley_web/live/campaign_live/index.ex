@@ -5,7 +5,7 @@ defmodule VolleyWeb.CampaignLive.Index do
   @tabs [{"all", "All"}, {"running", "Sending"}, {"scheduled", "Scheduled"}, {"draft", "Drafts"}, {"completed", "Completed"}, {"cancelled", "Cancelled"}]
 
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Volley.PubSub, "campaigns")
+    if connected?(socket), do: Volley.Events.subscribe(socket.assigns.current_scope, "campaigns")
     {:ok, socket |> assign(page_title: "Campaigns", reload_pending: false, tab: "all", tabs: @tabs) |> load()}
   end
 
@@ -17,7 +17,7 @@ defmodule VolleyWeb.CampaignLive.Index do
   def handle_info(:reload, socket), do: {:noreply, socket |> assign(reload_pending: false) |> load()}
   def handle_info(_, socket), do: {:noreply, VolleyWeb.Nav.soon(socket, 500)}
 
-  defp load(socket), do: assign(socket, rows: Campaigns.list())
+  defp load(socket), do: assign(socket, rows: Campaigns.list(socket.assigns.current_scope))
 
   defp in_tab?(_, "all"), do: true
   defp in_tab?(%{campaign: c}, "running"), do: c.status in ["running", "paused"]
@@ -27,7 +27,7 @@ defmodule VolleyWeb.CampaignLive.Index do
     assigns = assign(assigns, shown: Enum.filter(assigns.rows, &in_tab?(&1, assigns.tab)), counts: Map.new(assigns.tabs, fn {k, _} -> {k, Enum.count(assigns.rows, &in_tab?(&1, k))} end))
 
     ~H"""
-    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace}>
+    <Layouts.app flash={@flash} active={:campaigns} unread={@unread} workspace={@workspace} scope={@current_scope}>
       <header class="page-head">
         <div>
           <h1>Campaigns</h1>

@@ -116,6 +116,9 @@ document.addEventListener("mousemove", e => {
   tip.style.top = e.clientY - tip.offsetHeight - 14 + "px"
 })
 
+// Takes the keyboard to a field that needs another look, whose error is then read out.
+window.addEventListener("phx:focus", e => document.getElementById(e.detail.id)?.focus())
+
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
