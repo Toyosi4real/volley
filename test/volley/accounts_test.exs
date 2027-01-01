@@ -264,6 +264,49 @@ defmodule Volley.AccountsTest do
     assert Phoenix.Logger.filter_values(%{"current_password" => "x", "value" => "password=x", "q" => "x"}) == %{"current_password" => "[FILTERED]", "value" => "[FILTERED]", "q" => "x"}
   end
 
+  describe "the operator's command" do
+    import ExUnit.CaptureIO
+
+    defp command(args, input \\ ""), do: capture_io(input, fn -> Mix.Tasks.Volley.Account.run(args) end)
+
+    test "lists accounts without their secrets" do
+      assert command(["list"]) =~ "No accounts yet"
+      {:ok, account} = sign_up()
+      output = command(["list"])
+      assert output =~ "Harbor Coffee  amara@example.com  holds the carrier"
+      refute output =~ account.password_hash
+    end
+
+    test "sets a new password and ends every session" do
+      {:ok, account} = sign_up()
+      token = Accounts.create_session(account)
+      assert_raise Mix.Error, ~r/at least 10/, fn -> command(["password", account.email], "short\n") end
+      assert Accounts.account_by_token(token)
+
+      output = command(["password", "Amara@example.com"], "a fresh password\n")
+      assert output =~ "New password set for amara@example.com"
+      refute output =~ "a fresh password"
+      refute Accounts.account_by_token(token)
+      assert {:ok, _} = Accounts.authenticate(account.email, "a fresh password", "1")
+    end
+
+    test "moves the carrier" do
+      {:ok, first} = sign_up()
+      {:ok, second} = sign_up(%{"email" => "second@example.com"})
+      command(["carrier", "second@example.com"])
+      assert Accounts.carrier_scope().account_id == second.id
+      refute Accounts.holds_carrier?(Scope.for_account(first))
+      # Giving it to the one that has it changes nothing.
+      command(["carrier", "second@example.com"])
+      assert Accounts.carrier_scope().account_id == second.id
+    end
+
+    test "says what it did not understand" do
+      assert_raise Mix.Error, ~r/no account with the email/, fn -> command(["password", "nobody@example.com"]) end
+      assert_raise Mix.Error, ~r/^Use:/, fn -> command(["delete"]) end
+    end
+  end
+
   test "filling in the demo touches only the demo account" do
     {:ok, account} = sign_up()
     {:ok, _} = Audience.create_contact(Scope.for_account(account), %{phone: "+14155550101"})
