@@ -221,4 +221,13 @@ defmodule Volley.AudienceTest do
     assert status.(1) == "opted_out"
     assert Audience.get_contact_by_phone("+14155550121").status == "opted_out"
   end
+
+  test "a header that says phone over something else gives way to the column with the numbers" do
+    # as Google Contacts exports them
+    {:ok, headers, rows} = Audience.read_csv("First Name,Phone 1 - Label,Phone 1 - Value,Fax\nAmara,Mobile,+1 415-555-0101,2125550199\nLiam,* Work,+1 415-555-0102,2125550198\n")
+    assert %{first_name: 0, phone: 2} = Audience.guess_mapping(headers, rows)
+    # With no better column the header is believed.
+    {:ok, headers, rows} = Audience.read_csv("name,phone\nAmara,555-0101\n")
+    assert Audience.guess_mapping(headers, rows) == %{first_name: 0, phone: 1}
+  end
 end

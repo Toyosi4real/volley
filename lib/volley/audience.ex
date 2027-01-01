@@ -448,21 +448,24 @@ defmodule Volley.Audience do
 
   @doc """
   Which column holds what: from the headers where they say, and for the phone
-  number otherwise the column whose values mostly are phone numbers.
+  number otherwise the column whose values mostly are phone numbers. A header
+  that says "phone" over something else ("Phone 1 - Label", a count of phones)
+  gives way to a column that does hold them.
   """
   def guess_mapping(headers, rows) do
     mapping = Csv.guess_mapping(headers)
     country = Settings.get("default_country")
     sample = rows |> Enum.take(20) |> Enum.map(&elem(&1, 1))
     phones = fn i -> Enum.count(sample, &phone?(Enum.at(&1, i), country)) end
-    free = Enum.to_list(0..(length(headers) - 1)//1) -- Map.values(mapping)
+    named = mapping[:phone]
 
-    with false <- Map.has_key?(mapping, :phone),
-         best when best != nil <- Enum.max_by(free, phones, fn -> nil end),
-         true <- phones.(best) * 2 > length(sample) do
-      Map.put(mapping, :phone, best)
+    if named && phones.(named) > 0 do
+      mapping
     else
-      _ -> mapping
+      free = Enum.to_list(0..(length(headers) - 1)//1) -- Map.values(mapping)
+      # Of columns that do equally well, one whose header says "phone" is surer.
+      best = Enum.max_by(free, &{phones.(&1), Enum.at(headers, &1) =~ ~r/phone|mobile|cell/i}, fn -> nil end)
+      if best != nil and phones.(best) * 2 > length(sample), do: Map.put(mapping, :phone, best), else: mapping
     end
   end
 
