@@ -383,4 +383,20 @@ defmodule Volley.CampaignsTest do
     refute_received {:sms, _, _}
     assert %{status: "skipped", error: "Opted out" <> _} = Repo.one(from m in Volley.Message, where: m.campaign_id == ^campaign.id)
   end
+
+  test "a campaign edited in another window in the moment it starts goes out as edited" do
+    {list, _} = list_with(2)
+    c = campaign(list, %{body: "Old words"})
+    test = self()
+
+    # Runs between the messages being written out and the campaign being claimed.
+    :telemetry.attach("late-edit", [:volley, :repo, :query], fn _, _, meta, _ ->
+      if self() == test and meta.source == "contacts" and meta.query =~ "ORDER BY" and !Process.put(:late_edit, true), do: Repo.update_all(from(x in Volley.Campaign, where: x.id == ^c.id), set: [body: "New words"])
+    end, nil)
+
+    on_exit(fn -> :telemetry.detach("late-edit") end)
+    {:ok, _} = Campaigns.launch(c)
+    assert Process.get(:late_edit)
+    for _ <- 1..2, do: assert_receive({:sms, %{body: "New words"}, _}, 2000)
+  end
 end

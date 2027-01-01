@@ -96,6 +96,11 @@ defmodule Volley.Campaigns do
         {:error, "An A/B test needs at least 4 people who can be texted. Send one message to this list instead."}
 
       true ->
+        # The messages are written out first, because nothing else can write to the
+        # database during the transaction, and a long list takes a while.
+        fresh = get(campaign.id)
+        rows = fresh && queue_rows(fresh)
+
         # Claiming the campaign and writing its queue is one transaction: of
         # two launches at the same moment (a click and the schedule, say) only
         # one goes ahead, and a crash half way leaves a draft, not a part of the list.
@@ -103,7 +108,9 @@ defmodule Volley.Campaigns do
           Repo.transaction(fn ->
             case move(campaign, ["draft", "scheduled"], status: "running", started_at: now(), scheduled_at: nil) do
               {:ok, claimed} ->
-                materialise(claimed)
+                # Edited in that moment: what was written out is not what it says now.
+                rows = if same_plan?(fresh, claimed), do: rows, else: queue_rows(claimed)
+                rows |> Enum.chunk_every(300) |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))
                 AB.begin(claimed)
                 Repo.get!(Campaign, claimed.id)
 
@@ -134,8 +141,12 @@ defmodule Volley.Campaigns do
     end
   end
 
-  defp materialise(campaign) do
+  defp same_plan?(a, b), do: Map.take(a, [:body, :body_b, :list_id, :ab_test, :ab_sample_percent]) == Map.take(b, [:body, :body_b, :list_id, :ab_test, :ab_sample_percent])
+
+  # One message for each person on the list, ready to be stored.
+  defp queue_rows(campaign) do
     now = now()
+    render = Map.new([nil, "a", "b"], &{&1, Template.renderer(Campaign.variant_body(campaign, &1) || "")})
 
     contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^campaign.list_id, order_by: c.id)
 
@@ -147,7 +158,7 @@ defmodule Volley.Campaigns do
     contacts
     |> Enum.map(fn contact ->
       variant = Map.get(variants, contact.id)
-      body = Template.render(Campaign.variant_body(campaign, variant), Template.values(contact))
+      body = render[variant].(Template.values(contact))
       held? = campaign.ab_test and variant == nil
 
       {status, error} =
@@ -159,8 +170,6 @@ defmodule Volley.Campaigns do
 
       %{campaign_id: campaign.id, contact_id: contact.id, direction: "outbound", kind: "campaign", body: body, segments: Segments.count(body).segments, status: status, error: error, attempts: 0, cost_micros: 0, variant: variant, ab_sample: variant != nil, inserted_at: now, updated_at: now}
     end)
-    |> Enum.chunk_every(300)
-    |> Enum.each(&Repo.insert_all(Message, &1, on_conflict: :nothing))
   end
 
   def pause(%Campaign{} = c) do
@@ -314,9 +323,10 @@ defmodule Volley.Campaigns do
     contacts = Repo.all(from c in Contact, join: m in "list_members", on: m.contact_id == c.id, where: m.list_id == ^list_id and c.status == "subscribed")
     # A message without merge fields is the same for everyone, and is counted once.
     plain? = Enum.all?(bodies, &(Template.fields(&1) == []))
-    whole = if plain?, do: dearest(bodies, %{})
+    renderers = Enum.map(bodies, &Template.renderer/1)
+    whole = if plain?, do: dearest(renderers, %{})
 
-    counts = Enum.map(contacts, fn c -> whole || dearest(bodies, Template.values(c)) end)
+    counts = Enum.map(contacts, fn c -> whole || dearest(renderers, Template.values(c)) end)
     parts = counts |> Enum.map(& &1.segments) |> Enum.frequencies()
     usual = parts |> Enum.max_by(fn {segments, n} -> {n, -segments} end, fn -> {0, 0} end) |> elem(0)
     standard? = Enum.all?(bodies, &(Segments.count(&1).encoding == :gsm7))
@@ -332,7 +342,7 @@ defmodule Volley.Campaigns do
     }
   end
 
-  defp dearest(bodies, values), do: bodies |> Enum.map(&Segments.count(Template.render(&1, values))) |> Enum.max_by(& &1.segments)
+  defp dearest(renderers, values), do: renderers |> Enum.map(&Segments.count(&1.(values))) |> Enum.max_by(& &1.segments)
 
   def announce(id), do: Phoenix.PubSub.broadcast(Volley.PubSub, "campaigns", {:campaign, id})
 

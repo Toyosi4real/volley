@@ -108,7 +108,7 @@ defmodule Volley.Campaigns.AB do
   # The phase changes and the held messages are rewritten in one transaction,
   # so a crash leaves either the whole test still open or the whole list released.
   defp roll_out(c, variant, result, from_phases) do
-    template = Campaign.variant_body(c, variant)
+    render = c |> Campaign.variant_body(variant) |> Template.renderer()
     now = now()
 
     {:ok, outcome} =
@@ -118,7 +118,7 @@ defmodule Volley.Campaigns.AB do
             held = Repo.all(from m in Message, where: m.campaign_id == ^c.id and m.kind == "campaign" and not m.ab_sample and m.status == "queued", join: p in Contact, on: p.id == m.contact_id, select: {m.id, p})
 
             held
-            |> Enum.group_by(fn {_id, contact} -> Template.render(template, Template.values(contact)) end, &elem(&1, 0))
+            |> Enum.group_by(fn {_id, contact} -> render.(Template.values(contact)) end, &elem(&1, 0))
             |> Enum.each(fn {body, ids} ->
               set =
                 if body == "",
