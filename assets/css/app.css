@@ -1,11 +1,11 @@
 /* Volley console. One stylesheet, no framework. */
 :root {
-  --bg: #f5f6f8; --surface: #ffffff; --raised: #fbfbfc; --ink: #0d1117; --ink-2: #3b4350; --muted: #6b7584; --line: #e4e7ec; --line-2: #eef0f3;
+  --bg: #f5f6f8; --surface: #ffffff; --raised: #fbfbfc; --ink: #0d1117; --ink-2: #3b4350; --muted: #5d6776; --line: #e4e7ec; --line-2: #eef0f3;
   --side: #0b0f14; --side-ink: #c9d1dc; --side-muted: #7d8794; --side-line: #1c232d; --side-hover: #141a22;
   --volt: #c6f432; --volt-ink: #1a2400;
   --primary: #0d1117; --primary-ink: #ffffff; --primary-hover: #262d38;
   --focus: #6b8f00;
-  --sent: #2f6fed; --delivered: #12a150; --failed: #dc3b3b; --replied: #7c4dff; --opted: #d48806; --queued: #8a94a3;
+  --sent: #2f6fed; --delivered: #12a150; --failed: #d23030; --replied: #6f3ff5; --opted: #d48806; --queued: #8a94a3;
   --sent-bg: #eaf1fe; --delivered-bg: #e5f6ec; --failed-bg: #fdecec; --replied-bg: #f0eaff; --opted-bg: #fdf3df; --queued-bg: #eef0f3;
   --bubble-in: #eceef2; --bubble-out: #0d1117; --bubble-out-ink: #ffffff;
   --shadow: 0 1px 2px rgba(13, 17, 23, .04), 0 1px 1px rgba(13, 17, 23, .03);
