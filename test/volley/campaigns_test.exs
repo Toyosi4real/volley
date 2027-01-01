@@ -137,7 +137,7 @@ defmodule Volley.CampaignsTest do
 
     {list, _} = list_with(3)
     {:ok, c} = Campaigns.launch(campaign(list))
-    eventually(fn -> statuses(c.id)["queued"] == 1 && statuses(c.id)["failed"] == 1 end)
+    eventually(fn -> statuses(c.id) == %{"queued" => 1, "failed" => 1, "sent" => 1} end)
     [retrying] = Campaigns.recipients(c.id, %{status: "queued"})
     assert %{attempts: 1, error: "503"} = retrying
     assert DateTime.compare(retrying.not_before, DateTime.utc_now()) == :gt
