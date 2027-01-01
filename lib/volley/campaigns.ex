@@ -241,8 +241,11 @@ defmodule Volley.Campaigns do
 
     q = if id, do: from(m in q, where: m.campaign_id == ^id), else: q
 
+    # `like` cannot use the index, and one campaign needs only its own.
+    from_campaigns = if id, do: dynamic([c], c.opt_out_source == ^"campaign:#{id}"), else: dynamic([c], c.opt_out_source >= "campaign:" and c.opt_out_source < "campaign;")
+
     opted =
-      Repo.all(from c in Contact, where: like(c.opt_out_source, "campaign:%") and c.status == "opted_out", group_by: c.opt_out_source, select: {c.opt_out_source, count()})
+      Repo.all(from c in Contact, where: ^from_campaigns, where: c.status == "opted_out", group_by: c.opt_out_source, select: {c.opt_out_source, count()})
       |> Map.new(fn {"campaign:" <> cid, n} -> {String.to_integer(cid), n} end)
 
     q
