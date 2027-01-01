@@ -474,7 +474,7 @@ input[type="range"] { width: 100%; accent-color: var(--focus); height: 24px; }
 .carrier-card.sim i { background: var(--opted); }
 .carrier-card div { display: grid; }
 .carrier-card span { font-size: 12.5px; color: var(--ink-2); }
-.code { margin: 0; padding: 12px 14px; background: var(--side); color: #d5dbe3; border-radius: 10px; font: 12px/1.7 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; white-space: pre-line; }
+.code { margin: 10px 0; padding: 12px 14px; background: var(--side); color: #d5dbe3; border-radius: 10px; font: 12px/1.7 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; white-space: pre-line; }
 .rules { display: grid; gap: 12px; }
 .rules li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--ink-2); }
 .rules .icon { margin-top: 3px; color: var(--delivered); }
