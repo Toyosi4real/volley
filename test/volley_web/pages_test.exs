@@ -657,4 +657,16 @@ defmodule VolleyWeb.PagesTest do
     refute has_element?(view, "option", "Test list")
     assert Campaigns.list() == []
   end
+
+  test "lists and contacts added, renamed or deleted in another window appear without a reload", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/contacts")
+    {:ok, list} = Audience.create_list(%{name: "Walk-ins"})
+    eventually(fn -> has_element?(view, ".list-item", "Walk-ins") end)
+    {:ok, _} = Audience.create_contact(%{phone: "4155550177", first_name: "Zora"}, list.id)
+    eventually(fn -> has_element?(view, "tbody tr", "Zora") end)
+    {:ok, _} = Audience.update_list(list.id, %{name: "Regulars"})
+    eventually(fn -> has_element?(view, ".list-item", "Regulars") end)
+    Audience.delete_list(list.id)
+    eventually(fn -> not has_element?(view, ".list-item", "Regulars") end)
+  end
 end

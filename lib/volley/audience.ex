@@ -27,21 +27,29 @@ defmodule Volley.Audience do
 
   def get_list(id), do: Repo.get(ContactList, id)
 
-  def create_list(attrs), do: %ContactList{} |> ContactList.changeset(attrs) |> Repo.insert()
+  def create_list(attrs), do: %ContactList{} |> ContactList.changeset(attrs) |> Repo.insert() |> tell()
 
   def update_list(id, attrs) do
     case Repo.get(ContactList, id) do
       nil -> {:error, :gone}
-      list -> list |> ContactList.changeset(attrs) |> Repo.update()
+      list -> list |> ContactList.changeset(attrs) |> Repo.update() |> tell()
     end
   end
 
   def delete_list(id) do
     case Repo.get(ContactList, id) do
       nil -> :ok
-      list -> Repo.delete(list); :ok
+      list -> list |> Repo.delete() |> tell(); :ok
     end
   end
+
+  # Other open windows show what has changed.
+  defp tell({:ok, _} = done) do
+    Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
+    done
+  end
+
+  defp tell(other), do: other
 
   @doc "How many people on a list can and cannot be texted."
   def list_counts(nil), do: %{total: 0, subscribed: 0, opted_out: 0}
@@ -151,7 +159,7 @@ defmodule Volley.Audience do
     with {:ok, contact} <- %Contact{} |> Contact.changeset(attrs, country) |> Repo.insert() do
       if list_id, do: add_to_list(list_id, [contact.id])
       restore_opt_outs([contact.phone])
-      {:ok, get_contact(contact.id)}
+      tell({:ok, get_contact(contact.id)})
     end
   end
 
