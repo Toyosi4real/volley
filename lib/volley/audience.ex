@@ -411,22 +411,7 @@ defmodule Volley.Audience do
         Repo.update_all(from(c in Contact, where: c.phone in ^phones and c.status != "opted_out"), set: [status: "opted_out", opted_out_at: now, opt_out_source: "import", updated_at: now])
       end
 
-      for %{kind: :existing} = e <- plan.entries do
-        a = e.attrs
-
-        Repo.update_all(
-          from(c in Contact, where: c.phone == ^e.phone,
-            update: [set: [
-              first_name: fragment("coalesce(nullif(?, ''), ?)", c.first_name, ^a.first_name),
-              last_name: fragment("coalesce(nullif(?, ''), ?)", c.last_name, ^a.last_name),
-              email: fragment("coalesce(nullif(?, ''), ?)", c.email, ^a.email),
-              company: fragment("coalesce(nullif(?, ''), ?)", c.company, ^a.company),
-              timezone: fragment("coalesce(?, ?)", c.timezone, ^a.timezone)
-            ]]),
-          []
-        )
-      end
-
+      fill_blanks(for %{kind: :existing} = e <- plan.entries, do: e)
       add_tags(for %{kind: :existing, attrs: %{tags: [_ | _] = tags}} = e <- plan.entries, into: %{}, do: {e.phone, tags})
 
       if list_id do
@@ -440,6 +425,20 @@ defmodule Volley.Audience do
 
     Phoenix.PubSub.broadcast(Volley.PubSub, "audience", :audience_changed)
     %{added: plan.new, updated: plan.existing, skipped: plan.duplicate + plan.invalid}
+  end
+
+  @fillable [:first_name, :last_name, :email, :company, :timezone]
+
+  # What the file knows and the contact does not. Most people in a file that is
+  # imported again have nothing to fill in, and are not written to.
+  defp fill_blanks(entries) do
+    for chunk <- Enum.chunk_every(entries, 500),
+        by_phone = Map.new(chunk, &{&1.phone, &1.attrs}),
+        contact <- Repo.all(from c in Contact, where: c.phone in ^Map.keys(by_phone), select: map(c, ^[:id, :phone | @fillable])),
+        set = for(f <- @fillable, contact[f] in [nil, ""], v = by_phone[contact.phone][f], do: {f, v}),
+        set != [] do
+      Repo.update_all(from(c in Contact, where: c.id == ^contact.id), set: set)
+    end
   end
 
   # Tags add up: a contact keeps the ones they have and gains the file's.

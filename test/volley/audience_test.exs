@@ -249,4 +249,20 @@ defmodule Volley.AudienceTest do
     plan = Audience.plan_import(rows, Audience.guess_mapping(headers, rows))
     assert [%{attrs: %{first_name: "Amara", last_name: "Okafor"}}] = plan.entries
   end
+
+  test "importing people who are already contacts writes only to those with something to fill in" do
+    rows = for i <- 1..30, do: {i + 1, ["41555503#{String.pad_leading(to_string(i), 2, "0")}", "Person#{i}", "Acme"]}
+    mapping = %{phone: 0, first_name: 1, company: 2}
+    rows |> Audience.plan_import(mapping) |> Audience.run_import()
+    {:ok, _} = Audience.update_contact(Audience.get_contact_by_phone("+14155550307"), %{"company" => "", "first_name" => "Renamed"})
+
+    test = self()
+    :telemetry.attach("writes", [:volley, :repo, :query], fn _, _, meta, _ -> if self() == test and meta.query =~ ~r/^UPDATE "contacts"/, do: send(test, :write) end, nil)
+    on_exit(fn -> :telemetry.detach("writes") end)
+    rows |> Audience.plan_import(mapping) |> Audience.run_import()
+
+    assert_received :write
+    refute_received :write
+    assert %{company: "Acme", first_name: "Renamed"} = Audience.get_contact_by_phone("+14155550307")
+  end
 end
